@@ -1,0 +1,43 @@
+# Python & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Microsoft Office temporary lock files
+~$*
+*.tmp
+
+# Runtime Ecosystem workspaces, RAM/Disk mirrors, SQLite WAL & Backups
+Ecosystem_Workspace/
+Ecosystem_Backup/*.zip
+Ecosystem_Backup/tmp*
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.zip
+*.log
+
+# Runtime entity extensions (safety net if accidentally created outside workspace)
+*.cell
+*.food
+*.dung
+*.pher
+*.virx
+*.dfhd
+*.toxn
+*.bone
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
