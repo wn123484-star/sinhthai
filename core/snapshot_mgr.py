@@ -102,6 +102,31 @@ class SnapshotManager:
             if t.is_alive():
                 t.join(timeout=timeout)
 
+    @staticmethod
+    def _restore_sqlite_file(zf: zipfile.ZipFile, member: zipfile.ZipInfo, out_db: Path) -> None:
+        """Restore manifest.sqlite3 cleanly, falling back to online backup if locked by ?mode=ro reader. # [ALIFE-V2-T013]"""
+        if not out_db.exists():
+            try:
+                with zf.open(member, "r") as src, open(out_db, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                return
+            except PermissionError:
+                pass
+        tmp_db = out_db.parent / f"_restore_stage_{os.getpid()}.sqlite3"
+        try:
+            with zf.open(member, "r") as src, open(tmp_db, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            src_c = sqlite3.connect(str(tmp_db))
+            dst_c = sqlite3.connect(str(out_db), timeout=10.0)
+            try:
+                dst_c.execute("PRAGMA busy_timeout=5000;")
+                src_c.backup(dst_c)
+            finally:
+                dst_c.close()
+                src_c.close()
+        finally:
+            tmp_db.unlink(missing_ok=True)
+
     def restore_from_zip(self, zip_path: Path) -> Path:
         """Restore workspace & manifest.sqlite3 from atomic snapshot zip ignoring Windows ctime. # [ALIFE-T028]"""
         zpath = Path(zip_path).resolve()
@@ -118,11 +143,15 @@ class SnapshotManager:
 
         ws = self.settings.workspace_root.resolve()
         ws.mkdir(parents=True, exist_ok=True)
+        locked_files = 0
         for item in ws.iterdir():
             if item.is_dir():
                 shutil.rmtree(item, ignore_errors=True)
             else:
-                item.unlink(missing_ok=True)
+                try:
+                    item.unlink(missing_ok=True)
+                except PermissionError:
+                    locked_files += 1
 
         with zipfile.ZipFile(zpath, "r") as zf:
             bad = zf.testzip()
@@ -133,15 +162,14 @@ class SnapshotManager:
                     continue
                 norm = member.filename.replace("\\", "/")
                 if norm == "manifest.sqlite3":
-                    out = ws / "manifest.sqlite3"
-                elif norm.startswith("files/"):
+                    self._restore_sqlite_file(zf, member, ws / "manifest.sqlite3")
+                    continue
+                if norm.startswith("files/"):
                     sub = norm[len("files/") :]
                     out = (ws / sub).resolve()
                     if not out.is_relative_to(ws):
                         raise PermissionError(f"Unsafe zip member path: {member.filename}")
-                else:
-                    continue
-                out.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member, "r") as src, open(out, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member, "r") as src, open(out, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
         return ws

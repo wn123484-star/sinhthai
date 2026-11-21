@@ -39,6 +39,34 @@ def _ft_to_int(ft: _FILETIME) -> int:
     return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
 
 
+def _win_apis() -> tuple[Any, Any] | None:
+    if os.name != "nt":
+        return None
+    k32 = ctypes.WinDLL("kernel32")
+    ps = ctypes.WinDLL("psapi")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    ps.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
+    ps.GetProcessMemoryInfo.restype = wintypes.BOOL
+    k32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+    ]
+    k32.GetProcessTimes.restype = wintypes.BOOL
+    k32.GetSystemTimes.argtypes = [
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+    ]
+    k32.GetSystemTimes.restype = wintypes.BOOL
+    return k32, ps
+
+
+_WIN_HANDLE_PAIR = _win_apis()
+
+
 def get_process_ram_mb() -> float:
     """Return actual current process resident WorkingSet RAM in MB (never fake 0). # [ALIFE-V2-T016]"""
     if psutil is not None:
@@ -47,13 +75,12 @@ def get_process_ram_mb() -> float:
             return round(mem / (1024 * 1024), 2)
         except OSError:
             pass
-    if os.name == "nt":
+    if _WIN_HANDLE_PAIR is not None:
+        k32, ps = _WIN_HANDLE_PAIR
         counters = _PROCESS_MEMORY_COUNTERS()
         counters.cb = ctypes.sizeof(counters)
-        kernel32 = ctypes.windll.kernel32
-        psapi = ctypes.windll.psapi
-        h_proc = kernel32.GetCurrentProcess()
-        if psapi.GetProcessMemoryInfo(h_proc, ctypes.byref(counters), counters.cb):
+        h_proc = k32.GetCurrentProcess()
+        if ps.GetProcessMemoryInfo(h_proc, ctypes.byref(counters), counters.cb):
             return round(counters.WorkingSetSize / (1024 * 1024), 2)
     return 1.0
 
@@ -86,8 +113,11 @@ class ProcessCpuSampler:
         return self._last_sys_pct, self._last_proc_pct, ram_mb
 
     def _sample_win_sys(self) -> float:
+        if _WIN_HANDLE_PAIR is None:
+            return self._last_sys_pct
+        k32, _ = _WIN_HANDLE_PAIR
         idle, kernel, user = _FILETIME(), _FILETIME(), _FILETIME()
-        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        if not k32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
             return self._last_sys_pct
         cur = (_ft_to_int(idle), _ft_to_int(kernel), _ft_to_int(user))
         if self._prev_sys is not None:
@@ -100,9 +130,12 @@ class ProcessCpuSampler:
         return self._last_sys_pct
 
     def _sample_win_proc(self) -> float:
+        if _WIN_HANDLE_PAIR is None:
+            return self._last_proc_pct
+        k32, _ = _WIN_HANDLE_PAIR
         c_t, e_t, k_t, u_t = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
-        h_proc = ctypes.windll.kernel32.GetCurrentProcess()
-        if not ctypes.windll.kernel32.GetProcessTimes(h_proc, ctypes.byref(c_t), ctypes.byref(e_t), ctypes.byref(k_t), ctypes.byref(u_t)):
+        h_proc = k32.GetCurrentProcess()
+        if not k32.GetProcessTimes(h_proc, ctypes.byref(c_t), ctypes.byref(e_t), ctypes.byref(k_t), ctypes.byref(u_t)):
             return self._last_proc_pct
         now = time.perf_counter()
         proc_cpu_ticks = _ft_to_int(k_t) + _ft_to_int(u_t)

@@ -70,6 +70,8 @@ def benchmark_15k_queries() -> dict[str, object]:
         avg_frame_ms = round(sum(latencies) / len(latencies), 3)
         max_frame_ms = round(max(latencies), 3)
         frame = json.loads(raw_frame)
+        folders_covered = len({row[2] for row in frame["entities"]})
+        total_folders = len(folders)
 
         t1 = time.perf_counter()
         queries.get_state_summary()
@@ -82,28 +84,66 @@ def benchmark_15k_queries() -> dict[str, object]:
         queries.close()
         eng.close()
         return {
-            "passed": row_count >= 15000 and avg_frame_ms < 15.0 and state_ms < 15.0 and len(frame["entities"]) == 3500,
+            "passed": row_count >= 15000 and avg_frame_ms < 15.0 and state_ms < 15.0 and len(frame["entities"]) == 3500 and folders_covered == total_folders,
             "db_entities": int(row_count),
             "avg_frame_ms": avg_frame_ms,
             "max_frame_ms": max_frame_ms,
             "state_ms": state_ms,
             "lineage_ms": lineage_ms,
             "frame_entity_count": len(frame["entities"]),
+            "folders_covered": folders_covered,
+            "total_folders": total_folders,
             "frame_bytes": len(raw_frame),
         }
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _verify_v1_v2_rest_and_genebank(client: TestClient, eng: SimulationEngine, errors: list[str]) -> tuple[bool, bool, bool]:
+    endpoints_ok = True
+    v1_v2_paths = (
+        "/", "/api/health", "/api/state", "/api/universe", "/api/metrics", "/api/lineage", "/api/fossils",
+        "/api/analytics", "/api/telemetry", "/api/lineage/tree", "/api/gene-bank", "/api/snapshots", "/api/events",
+    )
+    for path in v1_v2_paths:
+        r = client.get(path)
+        if r.status_code != 200:
+            endpoints_ok = False
+            errors.append(f"HTTP {r.status_code} on {path}")
+    fid = next(iter(eng.cache.folders))
+    if client.get(f"/api/folder/{fid}").status_code != 200:
+        endpoints_ok = False
+        errors.append(f"HTTP failure on /api/folder/{fid}")
+
+    cells = [e.entity_id for e in eng.cache.entities.values() if e.ext == "cell"]
+    creature_ok = True
+    gene_bank_ok = False
+    if cells:
+        rc = client.get(f"/api/creature/{cells[0]}")
+        creature_ok = rc.status_code == 200 and "dna" in rc.json()
+        sg = client.post("/api/gene-bank", json={"entity_id": cells[0], "custom_name": "AuditLineage"})
+        if sg.status_code == 200:
+            gid = sg.json()["item"]["gene_id"]
+            ex = client.get(f"/api/gene-bank/{gid}/export")
+            dl = client.delete(f"/api/gene-bank/{gid}")
+            gene_bank_ok = ex.status_code == 200 and dl.status_code == 200
+    return endpoints_ok, creature_ok, gene_bank_ok
+
+
 def audit_concurrent_rest_ws_and_god_commands() -> dict[str, object]:
     tmp = Path(tempfile.mkdtemp(prefix="alife_godeye_live_"))
     try:
-        settings = load_settings(ROOT / "settings.json", storage_mode_override="memory_lab", workspace_override=tmp)
+        settings = load_settings(
+            ROOT / "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=tmp / "ws",
+            backup_override=tmp / "bk",
+        )
         eng = SimulationEngine(settings, seed=402)
         attach_phase2(eng)
         eng.run_ticks(20)
 
-        app = create_godeye_app(settings.db_path, ws_interval_ms=80)
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir, ws_interval_ms=80)
         client = TestClient(app)
 
         errors: list[str] = []
@@ -120,12 +160,12 @@ def audit_concurrent_rest_ws_and_god_commands() -> dict[str, object]:
                 errors.append(f"writer:{exc}")
 
         def ro_reader_worker(wid: int) -> None:
-            q = GodEyeQueries(settings.db_path)
+            q = GodEyeQueries(settings.db_path, backup_dir=settings.backup_dir)
             try:
                 for _ in range(25):
                     if stop_flag.is_set():
                         break
-                    q.get_universe_frame(entity_limit=2000)
+                    q.get_universe_frame_json(entity_limit=2000)
                     q.get_state_summary()
                     time.sleep(0.003)
             except Exception as exc:
@@ -138,33 +178,19 @@ def audit_concurrent_rest_ws_and_god_commands() -> dict[str, object]:
         for t in threads:
             t.start()
 
-        # Hit all REST endpoints concurrently while writer + 12 RO threads hammer SQLite
-        endpoints_ok = True
-        for path in ("/", "/api/health", "/api/state", "/api/universe", "/api/metrics", "/api/lineage", "/api/fossils"):
-            r = client.get(path)
-            if r.status_code != 200:
-                endpoints_ok = False
-                errors.append(f"HTTP {r.status_code} on {path}")
+        endpoints_ok, creature_ok, gene_bank_ok = _verify_v1_v2_rest_and_genebank(client, eng, errors)
 
-        cells = [e.entity_id for e in eng.cache.entities.values() if e.ext == "cell"]
-        creature_ok = True
-        if cells:
-            rc = client.get(f"/api/creature/{cells[0]}")
-            creature_ok = rc.status_code == 200 and "dna" in rc.json()
-
-        # WebSocket frame check
         ws_ok = False
         with client.websocket_connect("/ws/universe") as ws:
             msg = ws.receive_json()
-            ws_ok = "entities" in msg and "folders" in msg and "metrics" in msg
+            ws_ok = "entities" in msg and "folders" in msg and "recent_fx" in msg and "extinction_alert" in msg
 
         stop_flag.set()
         for t in threads:
             t.join(timeout=10)
 
-        # God command round-trip: RAIN_FOOD (verified via god_commands DONE status + ledger spawn delta)
         before_spawn = eng.ledger.e_spawn
-        gr = client.post("/api/god", json={"command": "RAIN_FOOD", "payload": {"count": 15, "energy": 100}})
+        gr = client.post("/api/commands", json={"command": "RAIN_FOOD", "payload": {"count": 15, "energy": 100}})
         eng.step()
         cmd_id = gr.json().get("cmd_id") if gr.status_code == 200 else None
         cmd_row = eng.db.conn.execute("SELECT status FROM god_commands WHERE cmd_id = ?", (cmd_id,)).fetchone() if cmd_id else None
@@ -180,9 +206,10 @@ def audit_concurrent_rest_ws_and_god_commands() -> dict[str, object]:
         app.state.queries.close()
         eng.close()
         return {
-            "passed": endpoints_ok and creature_ok and ws_ok and god_ok and len(errors) == 0 and audit.delta == 0,
+            "passed": endpoints_ok and creature_ok and gene_bank_ok and ws_ok and god_ok and len(errors) == 0 and audit.delta == 0,
             "endpoints_ok": endpoints_ok,
             "creature_ok": creature_ok,
+            "gene_bank_ok": gene_bank_ok,
             "ws_ok": ws_ok,
             "god_roundtrip_ok": god_ok,
             "lock_or_runtime_errors": errors,
@@ -190,6 +217,39 @@ def audit_concurrent_rest_ws_and_god_commands() -> dict[str, object]:
         }
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def audit_static_frontend_v2() -> dict[str, object]:
+    """Verify 5 Vietnamese tabs, 4 Responsive breakpoints, Light/Night SVG & all JS modules. # [ALIFE-V2-T040]"""
+    static_dir = ROOT / "visualizer" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    css = (static_dir / "styles.css").read_text(encoding="utf-8")
+
+    tabs_ok = all(t in html for t in ('data-tab="universe"', 'data-tab="lineage"', 'data-tab="analytics"', 'data-tab="telemetry"', 'data-tab="admin"'))
+    vi_ok = all(lbl in html for lbl in ("Vũ Trụ Trực Tiếp", "Phả Hệ", "Sinh Thái &amp; Chỉ Số", "Hiệu Năng &amp; FPS", "Quản Trị, Reset &amp; Sao Lưu"))
+    no_stale_en = ("Active Lineage Tree" not in html) and ("Macro Physics" not in html)
+    theme_toggle_ok = all(tok in html for tok in ('id="btn-theme-toggle"', 'id="icon-sun"', 'id="icon-moon"', "<svg"))
+    resp_ok = all(bp in css for bp in ("(min-width: 1440px)", "(min-width: 1024px) and (max-width: 1439px)", "(min-width: 768px) and (max-width: 1023px)", "(max-width: 767px)"))
+    dual_theme_ok = ':root[data-theme="night"]' in css and ':root[data-theme="light"]' in css
+
+    req_js = (
+        "app.js", "universe_canvas.js", "morphology_renderer.js",
+        "js/theme.js", "js/api.js", "js/morphology_v2.js", "js/canvas_universe.js",
+        "js/inspector.js", "js/tab_lineage.js", "js/tab_analytics.js", "js/tab_telemetry.js", "js/tab_admin.js",
+    )
+    js_missing = [name for name in req_js if not (static_dir / name).is_file()]
+    passed = tabs_ok and vi_ok and no_stale_en and theme_toggle_ok and resp_ok and dual_theme_ok and len(js_missing) == 0
+    return {
+        "passed": passed,
+        "tabs_ok": tabs_ok,
+        "vi_ok": vi_ok,
+        "no_stale_en": no_stale_en,
+        "theme_toggle_ok": theme_toggle_ok,
+        "resp_ok": resp_ok,
+        "dual_theme_ok": dual_theme_ok,
+        "js_count": len(req_js) - len(js_missing),
+        "js_missing": js_missing,
+    }
 
 
 def test_dual_process_launcher() -> dict[str, object]:
@@ -219,9 +279,10 @@ def test_dual_process_launcher() -> dict[str, object]:
 def run_all_godeye_audits() -> dict[str, object]:
     bench = benchmark_15k_queries()
     live = audit_concurrent_rest_ws_and_god_commands()
+    static_ui = audit_static_frontend_v2()
     dual = test_dual_process_launcher()
-    passed = bool(bench["passed"] and live["passed"] and dual["passed"])
-    return {"passed": passed, "bench_15k": bench, "live_rest_ws": live, "dual_launcher": dual}
+    passed = bool(bench["passed"] and live["passed"] and static_ui["passed"] and dual["passed"])
+    return {"passed": passed, "bench_15k": bench, "live_rest_ws": live, "static_ui_v2": static_ui, "dual_launcher": dual}
 
 
 if __name__ == "__main__":

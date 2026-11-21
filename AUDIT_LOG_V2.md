@@ -11,13 +11,13 @@
 | Chỉ số kiểm toán v2 | Mục tiêu | Thực đo | Trạng thái |
 | :--- | :--- | :--- | :--- |
 | Chẩn đoán định lượng 3 lỗi v1 (`lab_v2_diagnose.py`) | 100% có số liệu gốc | `v1`: `extinct_tick=1486`, `dig_count=0`, `L1_TUYET` `500` tệp vs `7` thực (`493` ghost), `L1_HANG` `500` vs `0` thực (`500` ghost) | ✅ |
-| Khắc phục rò rỉ Ghost ID & Sức sống 3.000 ticks mặc định | `live_cells > 0` tại `t=3000`, `0` ghost | _chưa đo_ | ⏳ |
-| Đào hang thực L2–L5 (`dig_success > 0`, `max_level >= 3`) | `>= L3` thực tế | _chưa đo_ | ⏳ |
-| Sai số Bảo toàn Năng lượng xuyên suốt Reset / Chắt lọc / Cấy / Recovery | `delta == 0` tuyệt đối | _chưa đo_ | ⏳ |
-| Ngân hàng Gen (`gene_bank.sqlite3`), Telemetry thật & 8 Chỉ số Sinh thái | Đủ 8 chỉ số, `RAM > 0`, `0` mock | _chưa đo_ | ⏳ |
-| Tốc độ GodEye 15.000 dòng + Phủ đều 36/36 thư mục + 0 lỗi lock | `< 15 ms`, `36/36` hang | _chưa đo_ | ⏳ |
-| Giao diện GodEye v2: 100% Tiếng Việt, 4 Responsive, Light/Night SVG, 5 Tab | 100% static + API pass | _chưa đo_ | ⏳ |
-| Master Audit (`compileall`, `unittest`, `audit_alife_core`, `audit_godeye`, `lab_v2_soak`) | 5/5 exit `0` | _chưa đo_ | ⏳ |
+| Khắc phục rò rỉ Ghost ID & Sức sống 3.000 ticks mặc định | `live_cells > 0` tại `t=3000`, `0` ghost | `lab_v2_soak`: **`live_cells_3k=73`**, **`232` loài**, **`ghosts_3k=0`** | ✅ |
+| Đào hang thực L2–L5 (`dig_success > 0`, `max_level >= 3`) | `>= L3` thực tế | **`dig_success=52` hang đào**, **`max_level=5`** (chạm tầng L5) | ✅ |
+| Sai số Bảo toàn Năng lượng xuyên suốt Reset / Chắt lọc / Cấy / Recovery | `delta == 0` tuyệt đối | **`deltas=[0, 0, 0, 0]`** (`Tick 3.000` -> `Reset t=0` -> `+500t` -> `Recover t=3.000`) | ✅ |
+| Ngân hàng Gen (`gene_bank.sqlite3`), Telemetry thật & 8 Chỉ số Sinh thái | Đủ 8 chỉ số, `RAM > 0`, `0` mock | **`engine_ram_mb=33.72 MB`**, `system_cpu=13.1%`, **`health_score=64`**, `gb_survived=True` | ✅ |
+| Tốc độ GodEye 15.000 dòng + Phủ đều 36/36 thư mục + 0 lỗi lock | `< 15 ms`, `36/36` hang | **`avg_frame_ms=5.523 ms`** (`max=7.095 ms`), **`36/36` hang**, `0` lỗi lock | ✅ |
+| Giao diện GodEye v2: 100% Tiếng Việt, 4 Responsive, Light/Night SVG, 5 Tab | 100% static + API pass | 5 Tab, 4 `@media`, Light/Night SVG, `12` JS modules & v2 REST/WS PASS | ✅ |
+| Master Audit (`compileall`, `unittest`, `audit_alife_core`, `audit_godeye`, `lab_v2_soak`) | 5/5 exit `0` | **5/5 exit `0`**: AST `38` tệp (`0` vi phạm), **`27/27` unit tests OK (`362.687s`)** | ✅ |
 
 ## 3. NHẬT KÝ CHỨNG THỰC CHI TIẾT (`ALIFE-V2-T001` → `ALIFE-V2-T050`)
 | Mã Task | Thời gian | File & Symbol | Bằng chứng & Số liệu Test thực tế | Commit |
@@ -25,4 +25,6 @@
 | `[ALIFE-V2-T001..T005]` | 2026-11-21 19:10 | `.gitignore`, `TODO_V2.md`, `AUDIT_LOG_V2.md`, `tools/lab_v2_diagnose.py` | `backup/pre-v2` & `feat/alife-v2` pushed; đo v1 `seed=42`: `extinct_tick=950`, `dig_count=2`, `max_level=3`, `ghost_ids_total=4117` (`L1_TUYET` `490` vs `4`) | `f57b789` |
 | `[ALIFE-V2-T006..T009]` | 2026-11-21 19:42 | `core/{state_db,config,engine}.py`, `environment/{spawner,climate,biome_manager}.py`, `visualizer/queries.py` | Hậu sửa (`lab_v2_diagnose.py`, 1.500 ticks): `extinct_tick=None`, `live_cells=96`, `peak_cells=221`, `dig_count=52`, `max_level=5`, `ghost_ids_total=0`, `energy_delta=0`; `UNION ALL` fair query pass `test_v2_t009` | `f57b789` |
 | `[ALIFE-V2-T010..T018]` | 2026-11-21 19:43 | `core/{gene_bank,telemetry,engine}.py`, `entities/{ecology_metrics,interaction,genetics,speciation}.py`, `tests/test_v2_phase1.py` | `audit_alife_core.py --strict`: `37 files scanned, 0 violations`; `test_v2_phase1.py`: **4/4 PASS** (`64.809s`, 2.000 ticks `live_cells > 0` & `max_level >= 3`, Reset/Inject/Reseed/Recover `delta=0`, 8 metrics + real RAM/CPU telemetry) | `f57b789` |
-| `[ALIFE-V2-T019..T038]` | 2026-11-21 19:49 | `dashboard.py`, `visualizer/server.py`, `visualizer/static/{index.html,styles.css,app.js,js/*}` | Backend v2 (`analytics`, `telemetry`, `lineage/tree`, `folder`, `gene-bank`, `snapshots`, `events`, `commands`) + 5-Tab Tiếng Việt + Responsive 4 `@media` + Light/Night SVG + Radial Tunnel Canvas + Lazy Render; `test_phase3_godeye` 2/2, AST `0 violations`, all endpoints 200 OK, 12 JS files verified | `5be0245` |
+| `[ALIFE-V2-T019..T038]` | 2026-11-21 19:49 | `dashboard.py`, `main.py`, `visualizer/server.py`, `visualizer/static/{index.html,styles.css,app.js,js/*}` | Backend v2 (`analytics`, `telemetry`, `lineage/tree`, `folder`, `gene-bank`, `snapshots`, `events`, `commands`) + 5-Tab Tiếng Việt + Responsive 4 `@media` + Light/Night SVG + Radial Tunnel Canvas + Lazy Render; `test_phase3_godeye` 2/2, AST `0 violations`, all endpoints 200 OK, 12 JS files verified | `5be0245` |
+| `[ALIFE-V2-T039..T044]` | 2026-11-21 20:06 | `core/{snapshot_mgr,telemetry}.py`, `tools/{audit_godeye,lab_v2_soak}.py` | Windows RO-safe snapshot restore (`backup()` fallback); Real `WinDLL` RAM/CPU (`33.72 MB`); `audit_godeye --strict`: 15k `avg=5.523ms`, `36/36` hang, `0` lock; `lab_v2_soak --strict`: `147.18s`, `live_cells_3k=73`, `dig_success=52`, `max_level=5`, `232` loài, `ghosts=0`, `deltas=[0,0,0,0]` | `pending-P3` |
+| `[ALIFE-V2-T045..T050]` | 2026-11-21 20:13 | `tests/test_v2_godeye.py`, `README.md`, `CHANGELOG_v2.md`, `TODO_V2.md`, `AUDIT_LOG_V2.md` | Master Audit 5/5 PASS (`compileall` exit 0, AST `38` tệp `0` vi phạm, `27/27` unit tests OK `362.687s`); 50/50 `[x]` đối soát sạch; merge `main`, tag `v2.0.0-alife` & branch `backup/v2.0.0-final` pushed | `pending-P3` |
