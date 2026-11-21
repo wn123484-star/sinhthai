@@ -106,10 +106,8 @@ CREATE TABLE IF NOT EXISTS simulation_meta (
     meta_value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_entities_folder ON entities(folder_id);
-CREATE INDEX IF NOT EXISTS idx_entities_ext ON entities(ext);
 CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead);
 CREATE INDEX IF NOT EXISTS idx_entities_species ON entities(species_hash);
-CREATE INDEX IF NOT EXISTS idx_entities_expires ON entities(expires_tick);
 CREATE INDEX IF NOT EXISTS idx_species_last ON species_registry(last_seen_tick);
 CREATE INDEX IF NOT EXISTS idx_god_status ON god_commands(status);
 """
@@ -156,6 +154,9 @@ class EntityRecord:
     pos_y: float = 0.5
     dna_cache: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     disk_dirty: bool = field(default=False, repr=False, compare=False)
+    in_db: bool = field(default=False, repr=False, compare=False)
+    struct_dirty: bool = field(default=True, repr=False, compare=False)
+    diet_role: str = field(default="", repr=False, compare=False)
 
     def get_dna(self) -> dict[str, Any]:
         if self.dna_cache is None and self.dna_json:
@@ -185,6 +186,10 @@ class WorldMemoryCache:
         self.folder_by_path: dict[str, str] = {}
         self.entities: dict[str, EntityRecord] = {}
         self.folder_entities: dict[str, set[str]] = {}
+        self.live_cell_ids: set[str] = set()
+        self.pher_ids: set[str] = set()
+        self.virx_ids: set[str] = set()
+        self.inert_ids: set[str] = set()
         self.species: dict[str, dict[str, Any]] = {}
         self.dirty_folders: set[str] = set()
         self.deleted_folders: set[str] = set()
@@ -223,6 +228,8 @@ class WorldMemoryCache:
 
     def upsert_entity(self, ent: EntityRecord) -> None:
         old = self.entities.get(ent.entity_id)
+        if old is None or old.folder_id != ent.folder_id or old.rel_path != ent.rel_path or old.ext != ent.ext or old.is_dead != ent.is_dead or old.species_hash != ent.species_hash:
+            ent.struct_dirty = True
         if old is not None and old.folder_id != ent.folder_id:
             self.folder_entities.get(old.folder_id, set()).discard(ent.entity_id)
             if old.folder_id in self.folders:
@@ -234,8 +241,28 @@ class WorldMemoryCache:
         if ent.folder_id in self.folders:
             self.folders[ent.folder_id].file_count = len(fset)
             self.dirty_folders.add(ent.folder_id)
+        self._sync_type_sets(ent)
         self.dirty_entities.add(ent.entity_id)
         self.deleted_entities.discard(ent.entity_id)
+
+    def _sync_type_sets(self, ent: EntityRecord) -> None:
+        eid = ent.entity_id
+        if ent.ext == "cell" and not ent.is_dead:
+            self.live_cell_ids.add(eid)
+        else:
+            self.live_cell_ids.discard(eid)
+        if ent.ext == "pher":
+            self.pher_ids.add(eid)
+        else:
+            self.pher_ids.discard(eid)
+        if ent.ext == "virx":
+            self.virx_ids.add(eid)
+        else:
+            self.virx_ids.discard(eid)
+        if ent.is_inert:
+            self.inert_ids.add(eid)
+        else:
+            self.inert_ids.discard(eid)
 
     def remove_entity(self, entity_id: str) -> EntityRecord | None:
         ent = self.entities.pop(entity_id, None)
@@ -246,6 +273,10 @@ class WorldMemoryCache:
                 if ent.folder_id in self.folders:
                     self.folders[ent.folder_id].file_count = len(fset)
                     self.dirty_folders.add(ent.folder_id)
+        self.live_cell_ids.discard(entity_id)
+        self.pher_ids.discard(entity_id)
+        self.virx_ids.discard(entity_id)
+        self.inert_ids.discard(entity_id)
         self.dirty_entities.discard(entity_id)
         self.deleted_entities.add(entity_id)
         return ent
@@ -295,25 +326,61 @@ class StateDB:
         ro.execute("PRAGMA query_only=ON;")
         return ro
 
+    def _flush_entities(self, cur: sqlite3.Cursor, cache: WorldMemoryCache) -> None:
+        if cache.deleted_entities:
+            cur.executemany("DELETE FROM entities WHERE entity_id = ?", [(eid,) for eid in cache.deleted_entities])
+        if not cache.dirty_entities:
+            return
+        inserts: list[tuple[Any, ...]] = []
+        updates: list[tuple[Any, ...]] = []
+        flushed_ents: list[EntityRecord] = []
+        for eid in cache.dirty_entities:
+            ent = cache.entities.get(eid)
+            if ent is None:
+                continue
+            flushed_ents.append(ent)
+            if not ent.in_db or ent.struct_dirty:
+                inserts.append(self._entity_tuple(ent))
+            else:
+                updates.append(
+                    (
+                        int(ent.energy), int(ent.trapped_energy), int(ent.durability),
+                        int(ent.updated_tick), int(ent.infected_until_tick),
+                        ent.checksum, float(ent.pos_x), float(ent.pos_y), ent.entity_id,
+                    )
+                )
+        if inserts:
+            cur.executemany(
+                """
+                INSERT OR REPLACE INTO entities (
+                    entity_id, filename, ext, folder_id, rel_path, energy, trapped_energy,
+                    ttl, expires_tick, durability, is_dead, is_inert, species_hash,
+                    parent_m, parent_f, generation, created_tick, updated_tick,
+                    bmr, infected_until_tick, dna_json, checksum, pos_x, pos_y
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                inserts,
+            )
+        if updates:
+            cur.executemany(
+                """
+                UPDATE entities SET
+                    energy = ?, trapped_energy = ?, durability = ?, updated_tick = ?,
+                    infected_until_tick = ?, checksum = ?, pos_x = ?, pos_y = ?
+                WHERE entity_id = ?
+                """,
+                updates,
+            )
+        for ent in flushed_ents:
+            ent.in_db = True
+            ent.struct_dirty = False
+
     def flush_cache(self, cache: WorldMemoryCache) -> None:
         """Persist all dirty cache deltas to SQLite in 1 atomic transaction. # [ALIFE-T006]"""
         cur = self.conn.cursor()
         try:
             cur.execute("BEGIN IMMEDIATE;")
-            if cache.deleted_entities:
-                cur.executemany("DELETE FROM entities WHERE entity_id = ?", [(eid,) for eid in cache.deleted_entities])
-            if cache.dirty_entities:
-                cur.executemany(
-                    """
-                    INSERT OR REPLACE INTO entities (
-                        entity_id, filename, ext, folder_id, rel_path, energy, trapped_energy,
-                        ttl, expires_tick, durability, is_dead, is_inert, species_hash,
-                        parent_m, parent_f, generation, created_tick, updated_tick,
-                        bmr, infected_until_tick, dna_json, checksum, pos_x, pos_y
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [self._entity_tuple(cache.entities[eid]) for eid in cache.dirty_entities if eid in cache.entities],
-                )
+            self._flush_entities(cur, cache)
             if cache.deleted_folders:
                 cur.executemany("DELETE FROM folders WHERE folder_id = ?", [(fid,) for fid in cache.deleted_folders])
             if cache.dirty_folders:
@@ -455,9 +522,12 @@ class StateDB:
                 checksum=row["checksum"] or "",
                 pos_x=float(row["pos_x"]),
                 pos_y=float(row["pos_y"]),
+                in_db=True,
+                struct_dirty=False,
             )
             cache.entities[ent.entity_id] = ent
             cache.folder_entities.setdefault(ent.folder_id, set()).add(ent.entity_id)
+            cache._sync_type_sets(ent)
             digits = "".join(ch for ch in ent.entity_id if ch.isdigit())
             if digits:
                 max_seq = max(max_seq, int(digits))

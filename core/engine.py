@@ -99,6 +99,7 @@ class SimulationEngine:
         if "ledger" in meta:
             from core.validator import fast_loads
             self.ledger = EnergyLedger.from_dict(fast_loads(meta["ledger"]))
+            self.spawner.ledger = self.ledger
         max_f = 0
         for fid, rec in self.cache.folders.items():
             if rec.level == 1:
@@ -111,8 +112,10 @@ class SimulationEngine:
             if self.warden.is_virtual:
                 self.warden.ensure_folder(rec.rel_path)
         self.biomes._folder_seq = max(self.biomes._folder_seq, max_f)
-        if self.warden.is_virtual:
-            for ent in self.cache.entities.values():
+        for ent in self.cache.entities.values():
+            if ent.ext == "cell":
+                ent.diet_role = classify_diet_role(ent.get_dna().get("digest", [".food"]))
+            if self.warden.is_virtual:
                 raw = self._materialize_virtual_bytes(ent)
                 self.warden.write_file(ent.rel_path, ent.filename, raw, enforce_capacity=False)
 
@@ -143,9 +146,11 @@ class SimulationEngine:
         intents: list[ActionIntent] = []
         ice_mult = self.guardian.current_bmr_multiplier()
         virus_mult = self.settings.physics.virus_bmr_multiplier
+        entities = self.cache.entities
 
-        for ent in list(self.cache.entities.values()):
-            if ent.ext != "cell" or ent.is_dead:
+        for eid in list(self.cache.live_cell_ids):
+            ent = entities.get(eid)
+            if ent is None or ent.ext != "cell" or ent.is_dead:
                 continue
             infected = self.tick <= ent.infected_until_tick
             v_mult = virus_mult if infected else 1
@@ -155,10 +160,10 @@ class SimulationEngine:
             ent.updated_tick = self.tick
             ent.disk_dirty = True
             self.ledger.record_bmr(paid)
-            self.cache.mark_entity_dirty(ent.entity_id)
+            self.cache.mark_entity_dirty(eid)
 
             if ent.energy <= 0:
-                intents.append(ActionIntent(op="STARVE_DECAY", src_id=ent.entity_id, dst_id=ent.entity_id, ap_step=0, src_max_ap=1))
+                intents.append(ActionIntent(op="STARVE_DECAY", src_id=eid, dst_id=eid, ap_step=0, src_max_ap=1))
                 continue
 
             if self.instinct_hook is not None:
@@ -185,12 +190,15 @@ class SimulationEngine:
         return out
 
     def _pick_food_target(self, ent: EntityRecord, digest: set[str]) -> str:
-        peers = self.cache.folder_entity_list(ent.folder_id)
-        for other in peers:
-            if other.entity_id == ent.entity_id or other.is_dead:
+        entities = self.cache.entities
+        for eid in self.cache.folder_entities.get(ent.folder_id, ()):
+            if eid == ent.entity_id:
+                continue
+            other = entities.get(eid)
+            if other is None or other.is_dead:
                 continue
             if f".{other.ext}" in digest:
-                return other.entity_id
+                return eid
         return ""
 
     # ------------------------------------------------------------------
@@ -535,7 +543,7 @@ class SimulationEngine:
 
     def _resolve_dig(self, src: EntityRecord) -> None:
         cur = self.cache.folders.get(src.folder_id)
-        if cur is None or len(self.cache.folders) >= 120:
+        if cur is None or len(self.cache.folders) >= 48:
             return
         try:
             self.biomes.create_folder(self.cache, parent_id=cur.folder_id, biome=cur.biome, pheromone=0)
@@ -639,11 +647,13 @@ class SimulationEngine:
     def sync_dirty_cells_to_disk(self) -> int:
         """Flush all modified living .cell JSON+SHA-256 records to disk/VFS. # [ALIFE-T012]"""
         flushed = 0
-        for ent in self.cache.entities.values():
-            if ent.ext == "cell" and not ent.is_dead and ent.disk_dirty:
+        entities = self.cache.entities
+        for eid in list(self.cache.live_cell_ids):
+            ent = entities.get(eid)
+            if ent is not None and ent.ext == "cell" and not ent.is_dead and ent.disk_dirty:
                 raw, _ = serialize_cell_record(ent)
                 self.warden.write_file(ent.rel_path, ent.filename, raw, current_tick=self.tick, enforce_capacity=False)
-                self.cache.mark_entity_dirty(ent.entity_id)
+                self.cache.mark_entity_dirty(eid)
                 flushed += 1
         return flushed
 
@@ -652,7 +662,13 @@ class SimulationEngine:
     # ------------------------------------------------------------------
     def _expire_short_ttl(self, exts: tuple[str, ...]) -> int:
         removed = 0
-        for ent in list(self.cache.entities.values()):
+        if exts == ("pher",):
+            if not self.cache.pher_ids:
+                return 0
+            candidates = [self.cache.entities[eid] for eid in list(self.cache.pher_ids) if eid in self.cache.entities]
+        else:
+            candidates = list(self.cache.entities.values())
+        for ent in candidates:
             if ent.ext in exts and ent.expires_tick > 0 and self.tick >= ent.expires_tick:
                 if ent.energy > 0:
                     self.ledger.record_ttl_evap(ent.energy)
@@ -663,7 +679,9 @@ class SimulationEngine:
 
     def _run_inert_erosion(self) -> int:
         """Deduct inert durability every 100 ticks and erode 2-5% overdue waste. # [ALIFE-T014]"""
-        inerts = [e for e in self.cache.entities.values() if e.is_inert]
+        if not self.cache.inert_ids:
+            return 0
+        inerts = [self.cache.entities[eid] for eid in list(self.cache.inert_ids) if eid in self.cache.entities]
         if not inerts:
             return 0
         for ent in inerts:
@@ -686,7 +704,7 @@ class SimulationEngine:
     def _run_tamper_audit_5pct(self) -> int:
         """Sample 5% of .cell files on disk/VFS and decay tampered files to .dung. # [ALIFE-T014]"""
         self.sync_dirty_cells_to_disk()
-        cells = [e for e in self.cache.entities.values() if e.ext == "cell" and not e.is_dead]
+        cells = [self.cache.entities[eid] for eid in self.cache.live_cell_ids if eid in self.cache.entities]
         if not cells:
             return 0
         sample_n = max(1, (len(cells) * self.settings.maintenance.tamper_sample_pct) // 100)
@@ -735,6 +753,7 @@ class SimulationEngine:
         self.warden.expire_buffers(self.tick)
 
         if self.tick > 0 and self.tick % m.audit_interval == 0:
+            self._expire_short_ttl(("food", "dung"))
             self._run_tamper_audit_5pct()
             self._run_inert_erosion()
             self.biomes.decay_and_sync_pheromones(self.cache)
@@ -812,7 +831,7 @@ class SimulationEngine:
         for e in self.cache.entities.values():
             total_e += e.energy + e.trapped_energy
             if e.ext == "cell":
-                role = classify_diet_role(e.get_dna().get("digest", [".food"]))
+                role = e.diet_role or classify_diet_role(e.get_dna().get("digest", [".food"]))
                 if role == "predator":
                     pred += 1
                 elif role == "scavenger":

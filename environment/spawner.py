@@ -20,32 +20,32 @@ STARTER_GENOMES: list[dict[str, Any]] = [
         "vision": 1,
         "max_ap": 2,
         "digest": [".food"],
-        "efficiency_pct": 65,
-        "brain": ["EAT", "FOLLOW_PHEROMONE", "REPRODUCE", "RANDOM_WALK"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 2,
-        "max_ap": 3,
-        "digest": [".food", ".dung"],
-        "efficiency_pct": 60,
-        "brain": ["EAT", "MOVE_DOWN", "REPRODUCE", "MOVE_SIDE", "RANDOM_WALK"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 2,
-        "max_ap": 2,
-        "digest": [".food"],
         "efficiency_pct": 70,
-        "brain": ["EAT", "EMIT_PHEROMONE", "REPRODUCE", "MOVE_UP", "RANDOM_WALK"],
+        "brain": ["EAT", "EAT", "FOLLOW_PHEROMONE", "EAT", "RANDOM_WALK", "REPRODUCE"],
         "toxic_hash": "",
     },
     {
         "vision": 1,
-        "max_ap": 3,
+        "max_ap": 2,
+        "digest": [".dung", ".food"],
+        "efficiency_pct": 70,
+        "brain": ["EAT", "EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
+        "toxic_hash": "",
+    },
+    {
+        "vision": 1,
+        "max_ap": 2,
         "digest": [".food"],
-        "efficiency_pct": 55,
-        "brain": ["EAT", "RANDOM_WALK", "REPRODUCE", "MOVE_SIDE"],
+        "efficiency_pct": 75,
+        "brain": ["EAT", "EMIT_PHEROMONE", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
+        "toxic_hash": "",
+    },
+    {
+        "vision": 0,
+        "max_ap": 1,
+        "digest": [".food"],
+        "efficiency_pct": 65,
+        "brain": ["EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
         "toxic_hash": "",
     },
 ]
@@ -137,16 +137,26 @@ class Spawner:
             return {"food": 0, "virx": 0}
 
         if tick > 0 and tick % max(1, eco.food_spawn_interval) == 0:
+            food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
+            if food_now >= 1400:
+                return {"food": 0, "virx": 0}
             base_count = max(1, (eco.food_spawn_per_biome * climate.food_spawn_num) // max(1, climate.food_spawn_den))
-            # Pick a subset of active folders to avoid overwhelming file cap
-            sample_n = min(len(folders), max(2, eco.initial_biomes))
-            chosen = self.rng.sample(folders, sample_n)
-            for folder in chosen:
-                for _ in range(base_count):
-                    if total_files + food_added >= self.settings.max_files:
-                        break
-                    if self._spawn_single_matter(cache, folder, "food", self.settings.physics.default_food_energy, tick, is_init=False):
-                        food_added += 1
+            available = [f for f in folders if f.file_count < self.settings.folder_capacity - 15]
+            if available:
+                # Prefer folders containing living cells; fall back to L1/available when sparse
+                cell_folders = [
+                    f for f in available
+                    if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
+                ]
+                pool = cell_folders if len(cell_folders) >= eco.initial_biomes else available
+                sample_n = min(12, len(pool), max(eco.initial_biomes, len(pool)))
+                chosen = self.rng.sample(pool, sample_n)
+                for folder in chosen:
+                    for _ in range(base_count):
+                        if total_files + food_added >= self.settings.max_files:
+                            break
+                        if self._spawn_single_matter(cache, folder, "food", self.settings.physics.default_food_energy, tick, is_init=False):
+                            food_added += 1
 
         if tick > 0 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
             if total_files + food_added < self.settings.max_files:

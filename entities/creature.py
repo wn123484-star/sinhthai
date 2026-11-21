@@ -180,6 +180,7 @@ def create_cell_record(
         pos_y=py,
         dna_cache=clean_dna,
         disk_dirty=False,
+        diet_role=classify_diet_role(clean_dna["digest"]),
     )
     return rec, raw
 

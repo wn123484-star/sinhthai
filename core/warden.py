@@ -39,11 +39,14 @@ class TheWarden:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.root_path = settings.workspace_root.resolve()
+        self._root_str = str(self.root_path)
         self.is_virtual = settings.storage_mode == "memory_lab"
         self._vfs_lock = threading.RLock()
         self._vfs_folders: dict[str, set[str]] = {}
         self._vfs_files: dict[str, bytes] = {}
         self._survival_buffers: dict[str, int] = {}
+        self._folder_cache: dict[str, Path] = {}
+        self._ensured_folders: set[str] = set()
         self.root_path.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
@@ -75,26 +78,34 @@ class TheWarden:
         if allow_root_parent and rel_folder == "":
             return "", self.root_path
         norm = self.normalize_rel_folder(rel_folder)
+        cached = self._folder_cache.get(norm)
+        if cached is not None:
+            return norm, cached
         parts = norm.split("\\")
         if len(parts) > self.settings.max_depth:
             raise WallDeniedError(f"Depth {len(parts)} exceeds L{self.settings.max_depth} wall")
-        target = (self.root_path / Path(*parts)).resolve()
-        if not target.is_relative_to(self.root_path):
-            raise SandboxViolation(f"Path escaped sandbox root: {target}")
-        if len(str(target)) > self.settings.max_path_length:
+        full_str = f"{self._root_str}\\{norm}"
+        if len(full_str) > self.settings.max_path_length:
             raise WallDeniedError(f"Folder path exceeds {self.settings.max_path_length} chars")
+        if self.is_virtual:
+            target = Path(full_str)
+        else:
+            target = (self.root_path / Path(*parts)).resolve()
+            if not target.is_relative_to(self.root_path):
+                raise SandboxViolation(f"Path escaped sandbox root: {target}")
+            if len(str(target)) > self.settings.max_path_length:
+                raise WallDeniedError(f"Folder path exceeds {self.settings.max_path_length} chars")
+        self._folder_cache[norm] = target
         return norm, target
 
     def resolve_file(self, rel_folder: str, filename: str) -> tuple[str, str, Path]:
         norm_folder, folder_abs = self.resolve_folder(rel_folder)
         clean_name = self.validate_filename(filename)
-        file_abs = (folder_abs / clean_name).resolve()
-        if not file_abs.is_relative_to(self.root_path):
-            raise SandboxViolation(f"File escaped sandbox root: {file_abs}")
-        if len(str(file_abs)) > self.settings.max_path_length:
+        full_str = f"{folder_abs}\\{clean_name}"
+        if len(full_str) > self.settings.max_path_length:
             raise WallDeniedError(f"File path exceeds {self.settings.max_path_length} chars")
         rel_key = f"{norm_folder}\\{clean_name}"
-        return norm_folder, rel_key, file_abs
+        return norm_folder, rel_key, Path(full_str)
 
     def activate_survival_buffer(self, rel_folder: str, current_tick: int) -> None:
         norm = self.normalize_rel_folder(rel_folder)
@@ -120,14 +131,18 @@ class TheWarden:
 
     def ensure_folder(self, rel_folder: str) -> Path:
         norm, target = self.resolve_folder(rel_folder)
+        if norm in self._ensured_folders:
+            return target
         if self.is_virtual:
             with self._vfs_lock:
                 parts = norm.split("\\")
                 for idx in range(len(parts)):
                     sub = "\\".join(parts[: idx + 1])
                     self._vfs_folders.setdefault(sub, set())
+                self._ensured_folders.add(norm)
                 return target
         target.mkdir(parents=True, exist_ok=True)
+        self._ensured_folders.add(norm)
         return target
 
     def folder_file_count(self, rel_folder: str) -> int:
@@ -243,6 +258,8 @@ class TheWarden:
         new_norm, new_abs = self.resolve_folder(new_rel)
         if old_norm == new_norm:
             return True
+        self._folder_cache.clear()
+        self._ensured_folders.clear()
         if self.is_virtual:
             return self._vfs_rename_folder(old_norm, new_norm)
         try:
@@ -274,6 +291,8 @@ class TheWarden:
     def prune_empty_folders(self, protected_folders: Iterable[str] = ()) -> list[str]:
         """Remove empty folders bottom-up (L5 -> L1), skipping protected starters. # [ALIFE-T004]"""
         protected = {self.normalize_rel_folder(p) for p in protected_folders}
+        self._folder_cache.clear()
+        self._ensured_folders.clear()
         removed: list[str] = []
         if self.is_virtual:
             candidates = sorted(self._vfs_folders.keys(), key=lambda s: (-s.count("\\"), s))
@@ -330,6 +349,8 @@ class TheWarden:
             out.write_bytes(data)
 
     def clear_virtual_or_disk_entities(self) -> None:
+        self._folder_cache.clear()
+        self._ensured_folders.clear()
         if self.is_virtual:
             self._vfs_folders.clear()
             self._vfs_files.clear()
