@@ -7,13 +7,15 @@ import random
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from core.config import Settings
 from core.energy_ledger import EnergyAuditResult, EnergyLedger
 from core.os_guardian import GuardianStatus, OSGuardian
 from core.state_db import EntityRecord, FolderRecord, StateDB, WorldMemoryCache, generate_cell_filename
-from core.validator import CORE_EXTENSIONS, compute_sha256, sign_payload, verify_payload_bytes
+from core.telemetry import TelemetryCollector
+from core.validator import CORE_EXTENSIONS, compute_sha256, fast_dumps, sign_payload, verify_payload_bytes
 from core.warden import CapacityDeniedError, SandboxViolation, TheWarden, WallDeniedError, WardenDenied
 from entities.base_matter import make_matter_record
 from entities.creature import classify_diet_role, compute_dynamic_bmr, create_cell_record, serialize_cell_record
@@ -73,6 +75,10 @@ class SimulationEngine:
         self.hibernated: bool = False
         self.last_audit: EnergyAuditResult | None = None
         self.last_guardian: GuardianStatus | None = None
+        self.telemetry = TelemetryCollector(settings.workspace_root, settings.db_path)
+        self.extinction_logged: bool = False
+        self.live_tick_rate_ms: int | None = None
+        self.live_mutation_rate_pct: int | None = None
         self._queue_seq: int = 0
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="warden-io")
 
@@ -126,13 +132,45 @@ class SimulationEngine:
         return sign_payload({"id": ent.entity_id, "type": ent.ext, "energy": ent.energy, "trapped_energy": ent.trapped_energy})
 
     def initialize_universe(self) -> None:
-        """Reset workspace/DB and seed Adam & Eve via Spawner.genesis. # [ALIFE-T010]"""
+        """Reset workspace/DB and seed Adam & Eve via Spawner.genesis. # [ALIFE-V2-T006]"""
+        self.extinction_logged = False
         self.warden.clear_virtual_or_disk_entities()
-        self.spawner.genesis(self.cache, tick=0)
+        stats = self.spawner.genesis(self.cache, tick=0)
+        self.cache.log_event(
+            0,
+            "GENESIS",
+            "INFO",
+            f"Khởi tạo Vũ trụ mới: {stats['folders']} hang, {stats['cells']} Thủy tổ, {stats['food']} .food",
+        )
         self._record_metrics(tick_ms=0, species_count=len({e.species_hash for e in self.cache.entities.values() if e.ext == "cell"}))
         self.cache.pending_meta["tick"] = "0"
         self.cache.pending_meta["ledger"] = self._ledger_json()
+        self.cache.pending_meta["recent_fx"] = "[]"
+        self.cache.pending_meta["extinction_info"] = ""
+        self.cache.pending_meta["telemetry"] = self._build_telemetry_json(0.0, 0.0, 0.0, 0.0, 0)
         self.db.flush_cache(self.cache)
+
+    def _build_telemetry_json(
+        self,
+        phase1_ms: float,
+        phase2_ms: float,
+        phase3_ms: float,
+        total_tick_ms: float,
+        io_ops_count: int,
+    ) -> str:
+        snap = self.telemetry.build_snapshot(
+            tick=self.tick,
+            phase1_ms=phase1_ms,
+            phase2_ms=phase2_ms,
+            phase3_ms=phase3_ms,
+            total_tick_ms=total_tick_ms,
+            io_ops_per_tick=io_ops_count,
+            file_count=len(self.cache.entities),
+            max_files=self.settings.max_files,
+            ice_age_trigger_files=self.settings.ice_age_trigger_files,
+            ice_age_active=self.guardian.ice_age_active,
+        )
+        return fast_dumps(snap).decode("utf-8")
 
     def _ledger_json(self) -> str:
         from core.validator import fast_dumps
@@ -318,6 +356,7 @@ class SimulationEngine:
             self.ledger.record_digest_loss(transfer_loss)
             self.ledger.record_overflow_loss(overflow)
             dead_ids.add(prey.entity_id)
+            self.cache.push_fx({"type": "EAT_LINK", "tick": self.tick, "folder_id": predator.folder_id, "src_id": predator.entity_id, "dst_ext": prey.ext})
             self._transform_eaten_cell_to_dung(prey, dung_e, io_ops)
             return
 
@@ -334,6 +373,7 @@ class SimulationEngine:
         self.ledger.record_overflow_loss(overflow)
         dead_ids.add(prey.entity_id)
         prey.is_dead = 1
+        self.cache.push_fx({"type": "EAT_LINK", "tick": self.tick, "folder_id": predator.folder_id, "src_id": predator.entity_id, "dst_ext": prey.ext})
         self.cache.remove_entity(prey.entity_id)
         io_ops.append(IOOperation(kind="DELETE", folder=prey.rel_path, filename=prey.filename))
 
@@ -461,6 +501,7 @@ class SimulationEngine:
             queue_index=self._queue_seq,
         )
         self.cache.upsert_entity(child_rec)
+        self.cache.push_fx({"type": "SPLIT", "tick": self.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
         io_ops.append(
             IOOperation(
                 kind="WRITE",
@@ -473,6 +514,8 @@ class SimulationEngine:
         return True
 
     def _is_pioneer_for_folder(self, dna: dict[str, Any], folder: FolderRecord) -> bool:
+        if folder.file_count < self.settings.folder_capacity:
+            return False
         digest = {d.lstrip(".") for d in dna.get("digest", [])}
         inert_exts = {e.ext for e in self.cache.folder_entity_list(folder.folder_id) if e.is_inert}
         return bool(digest & inert_exts)
@@ -530,6 +573,14 @@ class SimulationEngine:
         src.pos_x = round(self.rng.uniform(0.15, 0.85), 4)
         src.pos_y = round(self.rng.uniform(0.15, 0.85), 4)
         self.cache.upsert_entity(src)
+        self.cache.push_fx({
+            "type": "MIGRATE",
+            "tick": self.tick,
+            "src_folder": cur.folder_id,
+            "dst_folder": dst_folder.folder_id,
+            "src_id": src.entity_id,
+            "species_hash": src.species_hash,
+        })
         io_ops.append(
             IOOperation(
                 kind="MOVE",
@@ -543,10 +594,45 @@ class SimulationEngine:
 
     def _resolve_dig(self, src: EntityRecord) -> None:
         cur = self.cache.folders.get(src.folder_id)
-        if cur is None or len(self.cache.folders) >= 48:
+        if cur is None or len(self.cache.folders) >= 64:
+            return
+        if cur.level >= self.settings.max_depth:
+            self.cache.push_fx({
+                "type": "DIG_L5_WALL",
+                "tick": self.tick,
+                "folder_id": cur.folder_id,
+                "src_id": src.entity_id,
+                "level": cur.level,
+            })
+            return
+        if len(self.biomes.get_children(self.cache, cur.folder_id)) >= 3:
             return
         try:
-            self.biomes.create_folder(self.cache, parent_id=cur.folder_id, biome=cur.biome, pheromone=0)
+            new_f = self.biomes.create_folder(
+                self.cache,
+                parent_id=cur.folder_id,
+                biome=cur.biome,
+                pheromone=0,
+                created_tick=self.tick,
+                dug_by_species=src.species_hash or "MUTANT",
+            )
+            self.cache.push_fx({
+                "type": "DIG_SUCCESS",
+                "tick": self.tick,
+                "folder_id": new_f.folder_id,
+                "parent_id": cur.folder_id,
+                "level": new_f.level,
+                "biome": new_f.biome,
+                "species_hash": src.species_hash,
+                "src_id": src.entity_id,
+            })
+            self.cache.log_event(
+                self.tick,
+                "DIG",
+                "INFO",
+                f"Đào mở hang mới tầng L{new_f.level} ({new_f.biome})",
+                fast_dumps({"folder_id": new_f.folder_id, "parent_id": cur.folder_id, "dug_by": src.species_hash}).decode("utf-8"),
+            )
         except WardenDenied:
             # L5 wall or path limit hit: creature still paid AP fatigue with 0 new folder
             return
@@ -795,18 +881,147 @@ class SimulationEngine:
             if cands:
                 target_fid = max(cands, key=lambda f: f.level).folder_id
         if target_fid:
-            self.biomes.collapse_folder(self.cache, target_fid, self.tick)
+            moved = self.biomes.collapse_folder(self.cache, target_fid, self.tick)
+            self.cache.log_event(self.tick, "DISASTER", "WARNING", f"Đánh sập hang {target_fid} (di tản {moved} thực thể)")
 
     def _cmd_snapshot_now(self, _payload: dict[str, Any]) -> None:
+        self.sync_dirty_cells_to_disk()
+        self.db.flush_cache(self.cache)
         if self.snapshot_hook is not None:
+            self.snapshot_hook(self, self.tick)
+        else:
+            from core.snapshot_mgr import SnapshotManager
+            SnapshotManager(self.settings).capture_async(self.warden, self.db, self.cache, self.tick, block=True)
+        self.cache.log_event(self.tick, "BACKUP", "INFO", f"Tạo Snapshot thủ công tại Tick {self.tick}")
+
+    def _resolve_gene_dnas(self, gene_ids: list[str]) -> list[dict[str, Any]]:
+        if not gene_ids:
+            return []
+        from core.gene_bank import GeneBank
+        gb_path = self.settings.backup_dir / "gene_bank.sqlite3"
+        if not gb_path.exists():
+            return []
+        gb = GeneBank(gb_path)
+        try:
+            dnas: list[dict[str, Any]] = []
+            for gid in gene_ids:
+                row = gb.get_gene(str(gid))
+                if row is not None and isinstance(row.get("dna"), dict):
+                    dnas.append(row["dna"])
+            return dnas
+        finally:
+            gb.close()
+
+    def _cmd_reset_universe(self, payload: dict[str, Any]) -> None:
+        """Reset universe to Tick 0 cleanly with optional pre-backup & Gene Bank seeding. # [ALIFE-V2-T012]"""
+        if bool(payload.get("auto_backup", True)) and self.tick > 0:
+            from core.snapshot_mgr import SnapshotManager
             self.sync_dirty_cells_to_disk()
             self.db.flush_cache(self.cache)
-            self.snapshot_hook(self, self.tick)
+            SnapshotManager(self.settings).capture_async(self.warden, self.db, self.cache, self.tick, block=True)
 
-    def _process_god_commands(self) -> None:
+        self.warden.clear_virtual_or_disk_entities()
+        self.cache = WorldMemoryCache()
+        self.ledger = EnergyLedger()
+        self.spawner.ledger = self.ledger
+        self.db.reset_all_tables()
+        self.tick = 0
+        self.extinction_logged = False
+        self._queue_seq = 0
+        self.biomes._folder_seq = 0
+        self.biomes.protected_folder_ids.clear()
+        self.guardian.forced_ice_age = False
+        self.guardian.ice_age_active = False
+        if self.speciation_hook is not None and hasattr(getattr(self.speciation_hook, "__self__", None), "reset"):
+            self.speciation_hook.__self__.reset()
+
+        seed_mode = str(payload.get("seed_mode", "random"))
+        custom_dnas = list(payload.get("dnas") or [])
+        if seed_mode == "gene_bank" and not custom_dnas:
+            custom_dnas = self._resolve_gene_dnas(list(payload.get("gene_ids") or []))
+        seed_count = payload.get("seed_count")
+        stats = self.spawner.genesis(
+            self.cache,
+            tick=0,
+            custom_dnas=custom_dnas or None,
+            seed_count=int(seed_count) if seed_count else None,
+        )
+        self.cache.log_event(
+            0,
+            "RESET",
+            "INFO",
+            f"Reset Vũ trụ ({'Ngân hàng Gen' if custom_dnas else 'Ngẫu nhiên'}): {stats['cells']} Thủy tổ, delta=0",
+        )
+        self._record_metrics(tick_ms=0, species_count=len({e.species_hash for e in self.cache.entities.values() if e.ext == "cell"}))
+        self.cache.pending_meta["tick"] = "0"
+        self.cache.pending_meta["ledger"] = self._ledger_json()
+        self.cache.pending_meta["recent_fx"] = "[]"
+        self.cache.pending_meta["extinction_info"] = ""
+        self.cache.pending_meta["telemetry"] = self._build_telemetry_json(0.0, 0.0, 0.0, 0.0, 0)
+        self.db.flush_cache(self.cache)
+
+    def _cmd_reseed_genesis(self, payload: dict[str, Any]) -> None:
+        """Spawn new founders in existing caves after extinction without losing terrain (delta == 0). # [ALIFE-V2-T012]"""
+        custom_dnas = list(payload.get("dnas") or []) or self._resolve_gene_dnas(list(payload.get("gene_ids") or []))
+        count = max(1, min(60, int(payload.get("count", 12))))
+        added = self.spawner.spawn_founders_in_existing(self.cache, self.tick, custom_dnas=custom_dnas or None, count=count)
+        self.extinction_logged = False
+        self.cache.pending_meta["extinction_info"] = ""
+        self.cache.log_event(self.tick, "RESEED", "INFO", f"Tái khởi sinh {added} cá thể mới (delta=0)")
+
+    def _cmd_inject_lineage(self, payload: dict[str, Any]) -> None:
+        """Inject saved Gene Bank lineage into a target cave preserving delta == 0. # [ALIFE-V2-T013]"""
+        dnas: list[dict[str, Any]] = []
+        if isinstance(payload.get("dna"), dict):
+            dnas = [payload["dna"]]
+        elif payload.get("gene_id"):
+            dnas = self._resolve_gene_dnas([str(payload["gene_id"])])
+        count = max(1, min(30, int(payload.get("count", 4))))
+        target_fid = str(payload.get("folder_id") or "") or None
+        added = self.spawner.spawn_founders_in_existing(
+            self.cache, self.tick, custom_dnas=dnas or None, count=count, target_folder_id=target_fid
+        )
+        self.extinction_logged = False
+        self.cache.pending_meta["extinction_info"] = ""
+        self.cache.log_event(self.tick, "INJECT", "INFO", f"Cấy {added} cá thể nhánh Gen vào {target_fid or 'L1/L2'}")
+
+    def _cmd_recover_snapshot(self, payload: dict[str, Any]) -> None:
+        """Hot-restore universe cleanly from a .zip snapshot preserving delta == 0. # [ALIFE-V2-T013]"""
+        fname = str(payload.get("zip_filename") or "").strip()
+        if not fname or Path(fname).name != fname or not fname.endswith(".zip"):
+            return
+        from core.snapshot_mgr import SnapshotManager
+        zip_path = (self.settings.backup_dir / fname).resolve()
+        if not zip_path.is_file() or not zip_path.is_relative_to(self.settings.backup_dir.resolve()):
+            return
+        self.db.close()
+        SnapshotManager(self.settings).restore_from_zip(zip_path)
+        self.db = StateDB(self.settings.db_path)
+        self.cache = WorldMemoryCache()
+        self._recover_from_db()
+        self.telemetry = TelemetryCollector(self.settings.workspace_root, self.settings.db_path)
+        self.extinction_logged = len(self.cache.live_cell_ids) == 0
+        self.cache.log_event(self.tick, "RECOVERY", "WARNING", f"Khôi phục nóng từ {fname} tại Tick {self.tick}")
+        self.cache.pending_meta["tick"] = str(self.tick)
+        self.cache.pending_meta["ledger"] = self._ledger_json()
+        self.cache.pending_meta["telemetry"] = self._build_telemetry_json(0.0, 0.0, 0.0, 0.0, 0)
+        self.db.flush_cache(self.cache)
+
+    def _cmd_update_live_settings(self, payload: dict[str, Any]) -> None:
+        if "tick_rate_ms" in payload:
+            self.live_tick_rate_ms = max(0, min(2000, int(payload["tick_rate_ms"])))
+        if "mutation_rate_pct" in payload:
+            self.live_mutation_rate_pct = max(1, min(30, int(payload["mutation_rate_pct"])))
+        if "food_spawn_per_biome" in payload:
+            self.spawner.food_spawn_override = max(0, min(20, int(payload["food_spawn_per_biome"])))
+        if payload.get("climate_override"):
+            self.climate.set_forced_season(str(payload["climate_override"]), self.tick, int(payload.get("duration", 200)))
+        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật tham số sống từ bảng điều khiển")
+
+    def _process_god_commands(self) -> bool:
         cmds = self.db.fetch_pending_god_commands()
         if not cmds:
-            return
+            return False
         dispatch: dict[str, Callable[[dict[str, Any]], None]] = {
             "PAUSE": lambda _p: setattr(self, "paused", True),
             "RESUME": lambda _p: setattr(self, "paused", False),
@@ -816,14 +1031,53 @@ class SimulationEngine:
             "TRIGGER_ICE_AGE": lambda p: (setattr(self.guardian, "forced_ice_age", bool(p.get("active", True))), self.guardian.evaluate_population(len(self.cache.entities))),
             "COLLAPSE_FOLDER": self._cmd_collapse_folder,
             "SNAPSHOT_NOW": self._cmd_snapshot_now,
+            "RESET_UNIVERSE": self._cmd_reset_universe,
+            "RESEED_GENESIS": self._cmd_reseed_genesis,
+            "INJECT_LINEAGE": self._cmd_inject_lineage,
+            "RECOVER_SNAPSHOT": self._cmd_recover_snapshot,
+            "UPDATE_LIVE_SETTINGS": self._cmd_update_live_settings,
         }
         done_ids: list[int] = []
+        world_replaced = False
         for item in cmds:
-            handler = dispatch.get(item["command"].upper())
+            cmd_name = item["command"].upper()
+            handler = dispatch.get(cmd_name)
             if handler is not None:
                 handler(item["payload"])
+                if cmd_name in ("RESET_UNIVERSE", "RECOVER_SNAPSHOT"):
+                    world_replaced = True
             done_ids.append(item["cmd_id"])
         self.db.mark_god_commands_done(done_ids, self.tick)
+        return world_replaced
+
+    def _check_extinction_forensics(self) -> None:
+        live_n = len(self.cache.live_cell_ids)
+        if live_n > 0:
+            if self.extinction_logged:
+                self.extinction_logged = False
+                self.cache.pending_meta["extinction_info"] = ""
+            return
+        if not self.extinction_logged and self.tick > 0:
+            self.extinction_logged = True
+            foods = sum(1 for e in self.cache.entities.values() if e.ext == "food")
+            dungs = sum(1 for e in self.cache.entities.values() if e.ext == "dung")
+            info = {
+                "tick": self.tick,
+                "season": self.climate.current_season,
+                "foods_left": foods,
+                "dungs_left": dungs,
+                "species_seen": len(self.cache.species),
+            }
+            self.cache.pending_meta["extinction_info"] = fast_dumps(info).decode("utf-8")
+            self.cache.log_event(
+                self.tick,
+                "EXTINCTION",
+                "CRITICAL",
+                f"Tuyệt chủng toàn vũ trụ tại Tick {self.tick} (Mùa {self.climate.current_season}, còn {foods} .food)",
+                fast_dumps(info).decode("utf-8"),
+            )
+            if self.settings.ecology.auto_reseed_on_extinction:
+                self._cmd_reseed_genesis({"count": 12})
 
     def _record_metrics(self, *, tick_ms: int, species_count: int) -> None:
         herb = pred = scav = food = dung = pher = virx = inert = 0
@@ -870,25 +1124,40 @@ class SimulationEngine:
         )
 
     def step(self) -> GuardianStatus:
-        """Advance universe by exactly 1 Tick across Phases 1 -> 2 -> 3. # [ALIFE-T010]"""
+        """Advance universe by exactly 1 Tick across Phases 1 -> 2 -> 3. # [ALIFE-V2-T017]"""
         t0 = time.perf_counter()
-        self._process_god_commands()
+        if self._process_god_commands():
+            return self.guardian.inspect(len(self.cache.entities), check_disk=False)
+
         self.tick += 1
         climate_mod = self.climate.update(self.tick)
         status = self.guardian.inspect(len(self.cache.entities), check_disk=False)
         self.last_guardian = status
 
         self.spawner.spawn_periodic(self.cache, self.tick, climate_mod, len(self.cache.entities))
+        tp1 = time.perf_counter()
         intents = self.phase1_scan_plan(climate_mod)
+        tp2 = time.perf_counter()
         io_ops = self.phase2_resolve(intents)
+        tp3 = time.perf_counter()
         self.phase3_commit(io_ops, flush_db=False)
         self._run_maintenance(status)
+        tp_end = time.perf_counter()
 
-        tick_ms = int((time.perf_counter() - t0) * 1000)
+        self._check_extinction_forensics()
+        p1_ms = (tp2 - tp1) * 1000.0
+        p2_ms = (tp3 - tp2) * 1000.0
+        p3_ms = (tp_end - tp3) * 1000.0
+        total_ms = (tp_end - t0) * 1000.0
+
         species_count = len({e.species_hash for e in self.cache.entities.values() if e.ext == "cell"})
-        self._record_metrics(tick_ms=tick_ms, species_count=species_count)
+        self._record_metrics(tick_ms=int(total_ms), species_count=species_count)
         self.cache.pending_meta["tick"] = str(self.tick)
         self.cache.pending_meta["ledger"] = self._ledger_json()
+        self.cache.pending_meta["recent_fx"] = fast_dumps(
+            [fx for fx in self.cache.recent_fx if self.tick - int(fx.get("tick", 0)) <= 4][-60:]
+        ).decode("utf-8")
+        self.cache.pending_meta["telemetry"] = self._build_telemetry_json(p1_ms, p2_ms, p3_ms, total_ms, len(io_ops))
         self.db.flush_cache(self.cache)
         return status
 

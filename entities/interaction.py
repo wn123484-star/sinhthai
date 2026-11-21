@@ -66,6 +66,7 @@ def handle_eat_interaction(
             src.disk_dirty = True
             engine.ledger.record_poison(penalty)
             engine.cache.mark_entity_dirty(src.entity_id)
+            engine.cache.push_fx({"type": "TOXIC_HIT", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
             if src.energy <= 0:
                 dead_ids: set[str] = set()
                 engine._convert_cell_to_dung(src.entity_id, dead_ids, io_ops, evap_kind="decay")

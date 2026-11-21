@@ -128,8 +128,10 @@ def run_universe(argv: list[str] | None = None) -> int:
                 continue
             status = engine.step()
             ran += 1
-            if not args.fast and status.tick_delay_ms > 0:
-                time.sleep((status.tick_delay_ms / 1000.0) / max(1, engine.speed_multiplier))
+            live_delay = getattr(engine, "live_tick_rate_ms", None)
+            delay_ms = int(live_delay) if live_delay is not None else status.tick_delay_ms
+            if not args.fast and delay_ms > 0:
+                time.sleep((delay_ms / 1000.0) / max(1, engine.speed_multiplier))
     finally:
         engine.close()
         if snap_mgr is not None and hasattr(snap_mgr, "wait_all"):

@@ -1,22 +1,33 @@
-"""Lock-Free Read-Only (?mode=ro) SQLite queries with 10,000-tick Sliding Window. # [ALIFE-T042]"""
+"""Lock-Free Read-Only (?mode=ro) SQLite queries with fair sampling & v2 analytics. # [ALIFE-V2-T009]"""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
+from core.gene_bank import GeneBank
 from core.state_db import enqueue_god_command
+from core.telemetry import get_process_ram_mb
+from entities.ecology_metrics import compute_ecology_analytics_from_db
 from visualizer.morphology import dna_to_morphology, render_morphology_svg
 
 
 class GodEyeQueries:
-    """Strictly Read-Only observer querying manifest.sqlite3 WAL without touching entity files. # [ALIFE-T042]"""
+    """Strictly Read-Only observer querying manifest.sqlite3 WAL without touching entity files. # [ALIFE-V2-T009]"""
 
-    def __init__(self, db_path: str | Path, *, sliding_window_ticks: int = 10000) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        sliding_window_ticks: int = 10000,
+        backup_dir: str | Path | None = None,
+    ) -> None:
         self.db_path = Path(db_path).resolve()
         self.sliding_window_ticks = int(sliding_window_ticks)
+        self.backup_dir = Path(backup_dir).resolve() if backup_dir else (self.db_path.parent.parent / "Ecosystem_Backup").resolve()
         self._ro_conn: sqlite3.Connection | None = None
         self._morph_cache: dict[str, dict[str, Any]] = {}
 
@@ -50,6 +61,11 @@ class GodEyeQueries:
             self._morph_cache[species_hash] = morph
         return morph
 
+    def _read_meta_map(self, conn: sqlite3.Connection, keys: tuple[str, ...]) -> dict[str, str]:
+        ph = ",".join("?" for _ in keys)
+        rows = conn.execute(f"SELECT meta_key, meta_value FROM simulation_meta WHERE meta_key IN ({ph})", keys).fetchall()
+        return {str(r["meta_key"]): str(r["meta_value"]) for r in rows}
+
     def get_state_summary(self) -> dict[str, Any]:
         conn = self._conn()
         latest = conn.execute("SELECT * FROM metrics_history ORDER BY tick DESC LIMIT 1").fetchone()
@@ -59,84 +75,135 @@ class GodEyeQueries:
             "virx_count": 0, "inert_count": 0, "total_energy": 0,
             "ice_age_active": 0, "season": "SPRING", "tick_ms": 0, "species_count": 0,
         }
-        folders = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT folder_id, parent_id, rel_path, level, biome, pheromone, "
-                "buffer_until_tick, file_count, wasteland FROM folders ORDER BY level ASC, folder_id ASC"
-            ).fetchall()
-        ]
-        wastelands = sum(1 for f in folders if f["wasteland"])
+        folders = [dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY level ASC, folder_id ASC").fetchall()]
+        wastelands = sum(1 for f in folders if f.get("wasteland"))
         total_files = int(latest_dict.get("total_files", 0))
         alerts: list[dict[str, str]] = []
+        if int(latest_dict.get("cells", 0)) == 0 and int(latest_dict.get("tick", 0)) > 0:
+            alerts.append({"level": "CRITICAL", "code": "EXTINCTION", "message": "TUYỆT CHỦNG: Dân số sống = 0 — hãy bấm Tái khởi sinh hoặc Reset"})
         if latest_dict.get("ice_age_active"):
-            alerts.append({"level": "CRITICAL", "code": "ICE_AGE", "message": "ICE AGE ACTIVE (BMR x10)"})
+            alerts.append({"level": "CRITICAL", "code": "ICE_AGE", "message": "KỶ BĂNG HÀ ĐANG KÍCH HOẠT (BMR x10)"})
         elif total_files >= 17000:
-            alerts.append({"level": "WARNING", "code": "NEAR_ICE_AGE", "message": f"Near Ice Age threshold ({total_files}/19000)"})
+            alerts.append({"level": "WARNING", "code": "NEAR_ICE_AGE", "message": f"Cận ngưỡng Kỷ Băng Hà ({total_files}/19.000)"})
         if latest_dict.get("season") in ("WINTER", "DROUGHT"):
-            alerts.append({"level": "WARNING", "code": "CLIMATE", "message": f"Harsh Climate: {latest_dict['season']}"})
+            season_vi = "Mùa Đông" if latest_dict["season"] == "WINTER" else "Hạn Hán"
+            alerts.append({"level": "WARNING", "code": "CLIMATE", "message": f"Khí hậu khắc nghiệt: {season_vi}"})
         if wastelands > 0:
-            alerts.append({"level": "INFO", "code": "WASTELAND", "message": f"{wastelands} Wasteland folder(s) active"})
+            alerts.append({"level": "INFO", "code": "WASTELAND", "message": f"{wastelands} hang đang ở trạng thái Vùng Đất Chết"})
         return {"metrics": latest_dict, "folders": folders, "alerts": alerts}
 
     def _build_species_palette(self, conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-        species_rows = conn.execute(
+        rows = conn.execute(
             "SELECT species_hash, name, diet_role, sample_dna_json, population, is_confirmed "
             "FROM species_registry WHERE population > 0 OR is_confirmed = 1"
         ).fetchall()
-        species_palette: dict[str, dict[str, Any]] = {}
-        for r in species_rows:
+        palette: dict[str, dict[str, Any]] = {}
+        for r in rows:
             sh = r["species_hash"]
-            species_palette[sh] = {
+            palette[sh] = {
                 "name": r["name"],
                 "diet_role": r["diet_role"],
                 "population": int(r["population"]),
                 "is_confirmed": int(r["is_confirmed"]),
                 "morphology": self._species_morphology(sh, r["sample_dna_json"]),
             }
-        return species_palette
+        return palette
+
+    def _fair_entity_sql(self, summary: dict[str, Any], entity_limit: int, *, as_json: bool) -> tuple[str, list[Any]]:
+        folders = summary["folders"]
+        limit = int(entity_limit)
+        total_live = max(int(summary["metrics"].get("total_files", 0)), sum(int(f.get("file_count", 0)) for f in folders))
+        cols = "entity_id, ext, folder_id, energy, is_inert, COALESCE(species_hash, '') AS sh, pos_x, pos_y"
+        if total_live <= limit:
+            inner = f"SELECT {cols} FROM entities WHERE +is_dead = 0 LIMIT ?"
+            params: list[Any] = [limit]
+        else:
+            sparse_fids = [f["folder_id"] for f in folders if 0 < int(f.get("file_count", 0)) <= 25]
+            inc_cells = int(summary["metrics"].get("cells", 0)) <= min(900, limit // 2)
+            pri_parts: list[str] = []
+            pri_params: list[Any] = []
+            if sparse_fids:
+                ph = ",".join("?" for _ in sparse_fids)
+                pri_parts.append(f"folder_id IN ({ph})")
+                pri_params.extend(sparse_fids)
+            if inc_cells:
+                pri_parts.append("ext IN ('cell', 'virx')")
+            pct = min(100, max(5, (limit * 92) // max(1, total_live)))
+            if pri_parts:
+                pri_cond = " OR ".join(pri_parts)
+                inner = (
+                    f"SELECT * FROM ("
+                    f"SELECT {cols} FROM entities WHERE is_dead = 0 AND ({pri_cond}) "
+                    f"UNION ALL "
+                    f"SELECT {cols} FROM entities WHERE +is_dead = 0 AND NOT ({pri_cond}) AND ((rowid * 37) % 100) < ?"
+                    f") LIMIT ?"
+                )
+                params = [*pri_params, *pri_params, pct, limit]
+            else:
+                inner = f"SELECT {cols} FROM entities WHERE +is_dead = 0 AND ((rowid * 37) % 100) < ? LIMIT ?"
+                params = [pct, limit]
+
+        if as_json:
+            return f"SELECT COALESCE(json_group_array(json_array(entity_id, ext, folder_id, energy, is_inert, sh, pos_x, pos_y)), '[]') FROM ({inner})", params
+        return inner, params
+
+    def _frame_extras(self, conn: sqlite3.Connection, summary: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None]:
+        meta = self._read_meta_map(conn, ("recent_fx", "extinction_info"))
+        fx_list: list[Any] = []
+        if meta.get("recent_fx"):
+            try:
+                fx_list = json.loads(meta["recent_fx"])
+            except ValueError:
+                fx_list = []
+        ext_alert: dict[str, Any] | None = None
+        if meta.get("extinction_info"):
+            try:
+                ext_alert = json.loads(meta["extinction_info"])
+            except ValueError:
+                ext_alert = None
+        elif int(summary["metrics"].get("cells", 0)) == 0 and int(summary["metrics"].get("tick", 0)) > 0:
+            ext_alert = {"tick": int(summary["metrics"]["tick"]), "season": summary["metrics"].get("season", "SPRING")}
+        return fx_list, ext_alert
 
     def get_universe_frame(self, *, entity_limit: int = 4000) -> dict[str, Any]:
-        """Return compact universe state (folders + species morph palette + live entities) <15ms. # [ALIFE-T042]"""
+        """Return compact universe state with fair per-folder sampling <15ms. # [ALIFE-V2-T009]"""
         conn = self._conn()
         summary = self.get_state_summary()
-        species_palette = self._build_species_palette(conn)
+        palette = self._build_species_palette(conn)
+        sql_ent, params = self._fair_entity_sql(summary, entity_limit, as_json=False)
+        fx_list, ext_alert = self._frame_extras(conn, summary)
 
         raw_cur = conn.cursor()
         raw_cur.row_factory = None
-        entities = raw_cur.execute(
-            "SELECT entity_id, ext, folder_id, energy, is_inert, COALESCE(species_hash, ''), pos_x, pos_y "
-            "FROM entities WHERE +is_dead = 0 LIMIT ?",
-            (int(entity_limit),),
-        ).fetchall()
+        entities = raw_cur.execute(sql_ent, params).fetchall()
         return {
             "metrics": summary["metrics"],
             "folders": summary["folders"],
             "alerts": summary["alerts"],
-            "species_palette": species_palette,
+            "species_palette": palette,
+            "recent_fx": fx_list,
+            "extinction_alert": ext_alert,
             "entities": entities,
             "entity_columns": ["id", "ext", "folder_id", "energy", "is_inert", "species_hash", "x", "y"],
         }
 
     def get_universe_frame_json(self, *, entity_limit: int = 4000) -> str:
-        """Return wire-ready JSON universe frame via SQLite JSON1 (<15ms on 15k rows). # [ALIFE-T042]"""
+        """Return wire-ready JSON universe frame via SQLite JSON1 (<15ms on 15k rows). # [ALIFE-V2-T009]"""
         conn = self._conn()
         summary = self.get_state_summary()
-        species_palette = self._build_species_palette(conn)
-        sql_ent = (
-            "SELECT COALESCE(json_group_array(json_array("
-            "entity_id, ext, folder_id, energy, is_inert, COALESCE(species_hash, ''), pos_x, pos_y"
-            ")), '[]') FROM ("
-            "SELECT entity_id, ext, folder_id, energy, is_inert, species_hash, pos_x, pos_y "
-            "FROM entities WHERE +is_dead = 0 LIMIT ?)"
-        )
-        ent_json = conn.execute(sql_ent, (int(entity_limit),)).fetchone()[0]
+        palette = self._build_species_palette(conn)
+        sql_ent, params = self._fair_entity_sql(summary, entity_limit, as_json=True)
+        fx_list, ext_alert = self._frame_extras(conn, summary)
+
+        ent_json = conn.execute(sql_ent, params).fetchone()[0]
         header = json.dumps(
             {
                 "metrics": summary["metrics"],
                 "folders": summary["folders"],
                 "alerts": summary["alerts"],
-                "species_palette": species_palette,
+                "species_palette": palette,
+                "recent_fx": fx_list,
+                "extinction_alert": ext_alert,
                 "entity_columns": ["id", "ext", "folder_id", "energy", "is_inert", "species_hash", "x", "y"],
             },
             separators=(",", ":"),
@@ -153,7 +220,7 @@ class GodEyeQueries:
             dna = json.loads(data["dna_json"]) if data.get("dna_json") else {}
         except ValueError:
             dna = {}
-        morph = dna_to_morphology(dna, species_hash=data.get("species_hash", ""), energy=data.get("energy", 100))
+        morph = dna_to_morphology(dna, species_hash=data.get("species_hash", ""), energy=data.get("energy", 100)) if dna else None
         siblings = []
         if data.get("species_hash"):
             sib_rows = conn.execute(
@@ -175,6 +242,37 @@ class GodEyeQueries:
             "siblings": siblings,
         }
 
+    def get_folder_detail(self, folder_id: str) -> dict[str, Any] | None:
+        """Return detailed cave statistics, entity breakdown & child tunnels. # [ALIFE-V2-T019]"""
+        conn = self._conn()
+        row = conn.execute("SELECT * FROM folders WHERE folder_id = ?", (folder_id,)).fetchone()
+        if row is None:
+            return None
+        folder = dict(row)
+        children = [dict(r) for r in conn.execute("SELECT * FROM folders WHERE parent_id = ? ORDER BY folder_id ASC", (folder_id,)).fetchall()]
+        breakdown_rows = conn.execute(
+            "SELECT ext, is_inert, COUNT(*) AS cnt, SUM(energy + trapped_energy) AS sum_e "
+            "FROM entities WHERE folder_id = ? AND is_dead = 0 GROUP BY ext, is_inert",
+            (folder_id,),
+        ).fetchall()
+        breakdown: dict[str, int] = {"cell": 0, "food": 0, "dung": 0, "virx": 0, "pher": 0, "inert": 0}
+        total_energy = 0
+        for br in breakdown_rows:
+            total_energy += int(br["sum_e"] or 0)
+            if int(br["is_inert"]):
+                breakdown["inert"] += int(br["cnt"])
+            else:
+                breakdown[br["ext"]] = breakdown.get(br["ext"], 0) + int(br["cnt"])
+        sample_cells = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT entity_id, ext, energy, species_hash, generation FROM entities "
+                "WHERE folder_id = ? AND is_dead = 0 ORDER BY (ext = 'cell') DESC, energy DESC LIMIT 30",
+                (folder_id,),
+            ).fetchall()
+        ]
+        return {"folder": folder, "children": children, "breakdown": breakdown, "total_energy": total_energy, "entities": sample_cells}
+
     def get_metrics_history(self, *, limit: int = 300) -> list[dict[str, Any]]:
         conn = self._conn()
         latest_row = conn.execute("SELECT MAX(tick) AS m FROM metrics_history").fetchone()
@@ -188,25 +286,92 @@ class GodEyeQueries:
         out.reverse()
         return out
 
-    def get_active_lineage(self) -> dict[str, Any]:
-        """Return confirmed active species tree in 10,000-tick sliding window with SVG badges. # [ALIFE-T042]"""
+    def get_active_lineage(self, *, include_all: bool = False) -> dict[str, Any]:
+        """Return active or full lineage species tree with SVG badges. # [ALIFE-V2-T019]"""
         conn = self._conn()
         latest_row = conn.execute("SELECT MAX(tick) AS m FROM metrics_history").fetchone()
         max_tick = int(latest_row["m"]) if latest_row and latest_row["m"] is not None else 0
-        cutoff = max(0, max_tick - self.sliding_window_ticks)
+        cutoff = 0 if include_all else max(0, max_tick - self.sliding_window_ticks)
         rows = conn.execute(
-            "SELECT * FROM species_registry WHERE last_seen_tick >= ? AND is_confirmed = 1 "
-            "ORDER BY first_tick ASC LIMIT 200",
+            "SELECT * FROM species_registry WHERE last_seen_tick >= ? AND is_confirmed = 1 ORDER BY first_tick ASC LIMIT 300",
             (cutoff,),
         ).fetchall()
         nodes: list[dict[str, Any]] = []
         for r in rows:
             item = dict(r)
             dna = json.loads(item["sample_dna_json"]) if item.get("sample_dna_json") else {}
+            item["dna"] = dna
             item["morphology"] = dna_to_morphology(dna, species_hash=item["species_hash"], energy=200)
             item["svg"] = render_morphology_svg(dna, species_hash=item["species_hash"], size=56)
             nodes.append(item)
         return {"window_start_tick": cutoff, "window_end_tick": max_tick, "species": nodes}
+
+    def get_lineage_tree_and_fossils(self) -> dict[str, Any]:
+        tree = self.get_active_lineage(include_all=True)
+        tree["fossils"] = self.get_fossils(limit=150)
+        return tree
+
+    def get_analytics(self) -> dict[str, Any]:
+        """Return all 8 deep ecology metrics, ledger check & recent trend history. # [ALIFE-V2-T019]"""
+        conn = self._conn()
+        deep = compute_ecology_analytics_from_db(conn)
+        meta = self._read_meta_map(conn, ("ledger",))
+        ledger_summary: dict[str, int] = {"delta": 0}
+        if meta.get("ledger"):
+            try:
+                ld = json.loads(meta["ledger"])
+                e_init = int(ld.get("e_init", 0))
+                e_spawn = int(ld.get("e_spawn", 0))
+                e_bmr = sum(int(ld.get(k, 0)) for k in ("bmr_base_cost", "bmr_fatigue_cost", "bmr_pher_tax", "bmr_poison_loss"))
+                e_dig = sum(int(ld.get(k, 0)) for k in ("digest_transfer_loss", "digest_overflow_loss"))
+                e_evap = sum(int(ld.get(k, 0)) for k in ("evap_ttl_loss", "evap_decay_loss", "evap_tamper_loss", "evap_erosion_loss"))
+                expected = e_init + e_spawn - e_bmr - e_dig - e_evap
+                row_e = conn.execute("SELECT COALESCE(SUM(energy + trapped_energy), 0) AS s FROM entities WHERE is_dead = 0").fetchone()
+                actual = int(row_e["s"]) if row_e else 0
+                ledger_summary = {"expected": expected, "actual": actual, "delta": actual - expected}
+            except ValueError:
+                pass
+        deep["energy_audit"] = ledger_summary
+        deep["history"] = self.get_metrics_history(limit=240)
+        return deep
+
+    def get_telemetry(self, *, ws_kbps: float = 0.0) -> dict[str, Any]:
+        """Return real engine + dashboard CPU/RAM/phase/SQLite latency telemetry. # [ALIFE-V2-T019]"""
+        t0 = time.perf_counter()
+        conn = self._conn()
+        summary = self.get_state_summary()
+        meta = self._read_meta_map(conn, ("telemetry",))
+        query_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        data: dict[str, Any] = {}
+        if meta.get("telemetry"):
+            try:
+                data = json.loads(meta["telemetry"])
+            except ValueError:
+                data = {}
+        data.setdefault("tick", int(summary["metrics"].get("tick", 0)))
+        data.setdefault("file_count", int(summary["metrics"].get("total_files", 0)))
+        data["dashboard_ram_mb"] = get_process_ram_mb()
+        data["query_latency_ms"] = query_ms
+        data["ws_kbps"] = round(float(ws_kbps), 1)
+        data["alerts"] = summary["alerts"]
+        return data
+
+    def get_events(self, *, limit: int = 80, category: str = "") -> list[dict[str, Any]]:
+        conn = self._conn()
+        try:
+            if category:
+                rows = conn.execute(
+                    "SELECT * FROM event_timeline WHERE category = ? ORDER BY tick DESC, event_id DESC LIMIT ?",
+                    (category.upper(), int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM event_timeline ORDER BY tick DESC, event_id DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            return []
 
     def get_fossils(self, *, limit: int = 100) -> list[dict[str, Any]]:
         conn = self._conn()
@@ -215,6 +380,102 @@ class GodEyeQueries:
             (int(limit),),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def list_snapshots(self) -> list[dict[str, Any]]:
+        if not self.backup_dir.exists():
+            return []
+        zips = sorted(self.backup_dir.glob("Ecosystem_Tick_*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+        out: list[dict[str, Any]] = []
+        for zp in zips:
+            st = zp.stat()
+            tick_num = 0
+            stem = zp.stem.replace("Ecosystem_Tick_", "")
+            if stem.isdigit():
+                tick_num = int(stem)
+            out.append({
+                "filename": zp.name,
+                "tick": tick_num,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_ts": round(st.st_mtime, 1),
+            })
+        return out
+
+    def _gene_bank(self) -> GeneBank:
+        return GeneBank(self.backup_dir / "gene_bank.sqlite3")
+
+    def list_gene_bank(self) -> list[dict[str, Any]]:
+        gb = self._gene_bank()
+        try:
+            return gb.list_genes()
+        finally:
+            gb.close()
+
+    def save_to_gene_bank(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Save curated gene from entity_id, species_hash, JSON bundle, or raw DNA. # [ALIFE-V2-T020]"""
+        gb = self._gene_bank()
+        try:
+            if isinstance(body.get("dna"), dict):
+                return gb.save_gene(
+                    body["dna"],
+                    custom_name=str(body.get("custom_name") or "Dòng Gen Tùy Chỉnh"),
+                    strain_name=str(body.get("strain_name") or ""),
+                    species_hash=str(body.get("species_hash") or ""),
+                    source_tick=int(body.get("source_tick", 0)),
+                    generation_depth=int(body.get("generation_depth", 0)),
+                    peak_population=int(body.get("peak_population", 1)),
+                    notes=str(body.get("notes") or ""),
+                    is_favorite=bool(body.get("is_favorite", False)),
+                )
+            conn = self._conn()
+            if body.get("entity_id"):
+                detail = self.get_creature_detail(str(body["entity_id"]))
+                if detail and detail.get("dna"):
+                    ent = detail["entity"]
+                    sp = detail.get("species") or {}
+                    return gb.save_gene(
+                        detail["dna"],
+                        custom_name=str(body.get("custom_name") or sp.get("name") or ent["entity_id"]),
+                        strain_name=str(sp.get("name") or ent.get("species_hash") or ""),
+                        species_hash=str(ent.get("species_hash") or ""),
+                        source_tick=int(ent.get("updated_tick", 0)),
+                        generation_depth=int(ent.get("generation", 0)),
+                        peak_population=int(sp.get("peak_population", 1)),
+                        notes=str(body.get("notes") or f"Chắt lọc từ cá thể {ent['entity_id']}"),
+                        is_favorite=bool(body.get("is_favorite", False)),
+                    )
+            if body.get("species_hash"):
+                sh = str(body["species_hash"])
+                sp_row = conn.execute("SELECT * FROM species_registry WHERE species_hash = ?", (sh,)).fetchone()
+                if sp_row:
+                    dna = json.loads(sp_row["sample_dna_json"])
+                    return gb.save_gene(
+                        dna,
+                        custom_name=str(body.get("custom_name") or sp_row["name"]),
+                        strain_name=str(sp_row["name"]),
+                        species_hash=sh,
+                        source_tick=int(sp_row["last_seen_tick"]),
+                        generation_depth=int(sp_row["generation_streak"]),
+                        peak_population=int(sp_row["peak_population"]),
+                        notes=str(body.get("notes") or f"Chắt lọc từ loài {sp_row['name']}"),
+                        is_favorite=bool(body.get("is_favorite", False)),
+                    )
+            raise ValueError("Cần cung cấp entity_id, species_hash hoặc dna để lưu Ngân hàng Gen")
+        finally:
+            gb.close()
+
+    def delete_from_gene_bank(self, gene_id: str) -> bool:
+        gb = self._gene_bank()
+        try:
+            return gb.delete_gene(gene_id)
+        finally:
+            gb.close()
+
+    def export_from_gene_bank(self, gene_id: str) -> dict[str, Any] | None:
+        gb = self._gene_bank()
+        try:
+            return gb.export_gene_json(gene_id)
+        finally:
+            gb.close()
 
     def send_god_command(self, command: str, payload: dict[str, Any] | None = None) -> int:
         return enqueue_god_command(self.db_path, command, payload)

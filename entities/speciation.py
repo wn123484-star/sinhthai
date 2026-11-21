@@ -46,6 +46,13 @@ class SpeciationTracker:
         self._max_gen_seen: dict[str, int] = {}
         self._archived_fossils: set[str] = set()
 
+    def reset(self) -> None:
+        """Reset speciation state cleanly on universe RESET_UNIVERSE. # [ALIFE-V2-T012]"""
+        self._species_counter = 0
+        self._min_gen_seen.clear()
+        self._max_gen_seen.clear()
+        self._archived_fossils.clear()
+
     def _next_species_name(self, dna: dict[str, Any]) -> tuple[str, str]:
         self._species_counter += 1
         role = classify_diet_role(list(dna.get("digest", [".food"])))
@@ -107,6 +114,12 @@ class SpeciationTracker:
                 if not rec["is_confirmed"] and rec["generation_streak"] >= 3:
                     rec["is_confirmed"] = 1
                     rec["name"], rec["diet_role"] = self._next_species_name(dna)
+                    engine.cache.log_event(
+                        tick,
+                        "SPECIES",
+                        "INFO",
+                        f"Hình thành loài mới: {rec['name']} ({rec['diet_role']})",
+                    )
             engine.cache.dirty_species.add(sh)
 
         confirmed_alive = 0
@@ -126,6 +139,13 @@ class SpeciationTracker:
         self._archived_fossils.add(rec["species_hash"])
         dna = fast_loads(rec["sample_dna_json"])
         svg = render_morphology_svg(dna, species_hash=rec["species_hash"], size=96)
+        cause_vi = "Kỷ Băng Hà (BMR x10)" if cause == "Ice Age" else "Tuyệt chủng tự nhiên"
+        engine.cache.log_event(
+            tick,
+            "FOSSIL",
+            "WARNING",
+            f"Loài {rec['name']} hóa thạch ({cause_vi}, đỉnh dân số {rec['peak_population']})",
+        )
         engine.cache.pending_fossils.append(
             {
                 "species_hash": rec["species_hash"],

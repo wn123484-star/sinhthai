@@ -48,13 +48,14 @@ class PhysicsConfig:
 @dataclass(frozen=True)
 class EcologyConfig:
     initial_biomes: int = 6
-    initial_food_per_biome: int = 14
-    initial_founders_per_biome: int = 4
+    initial_food_per_biome: int = 16
+    initial_founders_per_biome: int = 6
     founder_energy: int = 320
-    food_spawn_interval: int = 5
-    food_spawn_per_biome: int = 2
-    virx_spawn_interval: int = 200
-    climate_cycle_ticks: int = 300
+    food_spawn_interval: int = 1
+    food_spawn_per_biome: int = 3
+    virx_spawn_interval: int = 250
+    climate_cycle_ticks: int = 180
+    auto_reseed_on_extinction: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,17 @@ def _build_subconfig(cls: type[Any], raw: dict[str, Any] | None) -> Any:
     if not raw:
         return cls()
     valid_keys = set(cls.__dataclass_fields__.keys())
-    filtered = {k: int(v) if isinstance(getattr(cls, k, None), int) else v for k, v in raw.items() if k in valid_keys}
+    filtered: dict[str, Any] = {}
+    for k, v in raw.items():
+        if k not in valid_keys:
+            continue
+        default_val = getattr(cls, k, None)
+        if isinstance(default_val, bool):
+            filtered[k] = bool(v)
+        elif isinstance(default_val, int):
+            filtered[k] = int(v)
+        else:
+            filtered[k] = v
     return cls(**filtered)
 
 

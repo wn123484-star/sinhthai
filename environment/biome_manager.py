@@ -43,8 +43,10 @@ class BiomeManager:
         biome: str | None = None,
         pheromone: int = 0,
         protected: bool = False,
+        created_tick: int = 0,
+        dug_by_species: str = "GENESIS",
     ) -> FolderRecord:
-        """Create an L1..L5 folder enforced through Warden L5 & 240-char guard. # [ALIFE-T015]"""
+        """Create an L1..L5 folder enforced through Warden L5 & 240-char guard. # [ALIFE-V2-T007]"""
         if parent_id is None:
             level = 1
             chosen_biome = biome or self.rng.choice(BIOMES)
@@ -70,6 +72,8 @@ class BiomeManager:
             level=level,
             biome=chosen_biome,
             pheromone=max(0, min(99, int(pheromone))),
+            created_tick=int(created_tick),
+            dug_by_species=str(dug_by_species or "GENESIS"),
         )
         cache.upsert_folder(rec)
         if protected:
