@@ -1,9 +1,10 @@
-"""FastAPI + WebSocket + REST GodEye Observer Server (strict Read-Only SQLite WAL). # [ALIFE-T041]"""
+"""FastAPI + WebSocket + REST GodEye Studio v2 Observer Server (strict Read-Only SQLite WAL). # [ALIFE-V2-T019]"""
 
 from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -24,42 +25,37 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "TRIGGER_ICE_AGE",
     "COLLAPSE_FOLDER",
     "SNAPSHOT_NOW",
+    "RESET_UNIVERSE",
+    "RESEED_GENESIS",
+    "INJECT_LINEAGE",
+    "RECOVER_SNAPSHOT",
+    "UPDATE_LIVE_SETTINGS",
 })
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-def create_godeye_app(
-    db_path: str | Path,
-    *,
-    sliding_window_ticks: int = 10000,
-    ws_interval_ms: int = 250,
-) -> FastAPI:
-    """Create configured FastAPI GodEye app connected Read-Only to manifest.sqlite3. # [ALIFE-T041]"""
-    queries = GodEyeQueries(db_path, sliding_window_ticks=sliding_window_ticks)
+def _enqueue_command_body(queries: GodEyeQueries, body: dict[str, Any]) -> dict[str, Any]:
+    cmd = str(body.get("command", "")).upper().strip()
+    if cmd not in ALLOWED_GOD_COMMANDS:
+        raise HTTPException(status_code=400, detail=f"Lệnh không hợp lệ: {cmd}")
+    payload = body.get("payload", {})
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="payload phải là JSON object")
+    cmd_id = queries.send_god_command(cmd, payload)
+    return {"queued": True, "cmd_id": cmd_id, "command": cmd}
 
-    @asynccontextmanager
-    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        try:
-            yield
-        finally:
-            queries.close()
 
-    app = FastAPI(title="A-Life GodEye Studio", version="1.0.0", lifespan=_lifespan)
-    app.state.queries = queries
-
-    if STATIC_DIR.exists():
-        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
+def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> None:
     @app.get("/")
     def index() -> FileResponse:
         idx = STATIC_DIR / "index.html"
         if not idx.exists():
-            raise HTTPException(status_code=404, detail="GodEye UI not built yet")
+            raise HTTPException(status_code=404, detail="Chưa có giao diện GodEye Studio")
         return FileResponse(str(idx))
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
-        return {"status": "ok", "db_exists": Path(db_path).exists(), "mode": "read_only_wal"}
+        return {"status": "ok", "version": "2.0.0-alife", "db_exists": db_path.exists(), "mode": "read_only_wal"}
 
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:
@@ -74,7 +70,7 @@ def create_godeye_app(
     def api_creature(entity_id: str) -> dict[str, Any]:
         detail = _safe_query(lambda: queries.get_creature_detail(entity_id))
         if detail is None:
-            raise HTTPException(status_code=404, detail=f"Entity {entity_id} not found")
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy thực thể {entity_id}")
         return detail
 
     @app.get("/api/metrics")
@@ -91,33 +87,135 @@ def create_godeye_app(
 
     @app.post("/api/god")
     def api_god_command(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        cmd = str(body.get("command", "")).upper().strip()
-        if cmd not in ALLOWED_GOD_COMMANDS:
-            raise HTTPException(status_code=400, detail=f"Unsupported command: {cmd}")
-        payload = body.get("payload", {})
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="payload must be an object")
-        cmd_id = queries.send_god_command(cmd, payload)
-        return {"queued": True, "cmd_id": cmd_id, "command": cmd}
+        return _enqueue_command_body(queries, body)
 
+
+def _register_v2_routes(app: FastAPI, queries: GodEyeQueries) -> None:
+    @app.get("/api/analytics")
+    def api_analytics() -> dict[str, Any]:
+        return _safe_query(queries.get_analytics)
+
+    @app.get("/api/telemetry")
+    def api_telemetry() -> dict[str, Any]:
+        return _safe_query(lambda: queries.get_telemetry(ws_kbps=float(getattr(app.state, "ws_kbps", 0.0))))
+
+    @app.get("/api/lineage/tree")
+    def api_lineage_tree() -> dict[str, Any]:
+        return _safe_query(queries.get_lineage_tree_and_fossils)
+
+    @app.get("/api/folder/{folder_id}")
+    def api_folder_detail(folder_id: str) -> dict[str, Any]:
+        detail = _safe_query(lambda: queries.get_folder_detail(folder_id))
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy hang {folder_id}")
+        return detail
+
+    @app.get("/api/gene-bank")
+    def api_gene_bank_list() -> dict[str, Any]:
+        return {"items": queries.list_gene_bank()}
+
+    @app.post("/api/gene-bank")
+    def api_gene_bank_save(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            saved = _safe_query(lambda: queries.save_to_gene_bank(body))
+            return {"saved": True, "item": saved}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/gene-bank/{gene_id}")
+    def api_gene_bank_delete(gene_id: str) -> dict[str, Any]:
+        return {"deleted": queries.delete_from_gene_bank(gene_id)}
+
+    @app.get("/api/gene-bank/{gene_id}/export")
+    def api_gene_bank_export(gene_id: str) -> dict[str, Any]:
+        bundle = queries.export_from_gene_bank(gene_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy mẫu Gen {gene_id}")
+        return bundle
+
+    @app.get("/api/snapshots")
+    def api_snapshots_list() -> dict[str, Any]:
+        return {"items": queries.list_snapshots()}
+
+    @app.post("/api/snapshots")
+    def api_snapshots_create() -> dict[str, Any]:
+        cmd_id = queries.send_god_command("SNAPSHOT_NOW", {})
+        return {"queued": True, "cmd_id": cmd_id}
+
+    @app.get("/api/snapshots/{filename}/download")
+    def api_snapshots_download(filename: str) -> FileResponse:
+        if Path(filename).name != filename or not filename.endswith(".zip"):
+            raise HTTPException(status_code=400, detail="Tên tệp snapshot không hợp lệ")
+        target = (queries.backup_dir / filename).resolve()
+        if not target.is_file() or not target.is_relative_to(queries.backup_dir.resolve()):
+            raise HTTPException(status_code=404, detail="Không tìm thấy bản sao lưu")
+        return FileResponse(str(target), filename=filename, media_type="application/zip")
+
+    @app.get("/api/events")
+    def api_events(limit: int = Query(80, ge=5, le=400), category: str = Query("")) -> dict[str, Any]:
+        return {"items": _safe_query(lambda: queries.get_events(limit=limit, category=category))}
+
+    @app.post("/api/commands")
+    def api_commands(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _enqueue_command_body(queries, body)
+
+
+def _register_ws_route(app: FastAPI, queries: GodEyeQueries, db_path: Path, ws_interval_ms: int) -> None:
     @app.websocket("/ws/universe")
     async def ws_universe(websocket: WebSocket) -> None:
         await websocket.accept()
         delay = max(0.08, ws_interval_ms / 1000.0)
+        window_start = time.perf_counter()
+        bytes_sent = 0
         try:
             while True:
-                if Path(db_path).exists():
+                if db_path.exists():
                     try:
                         raw_frame = queries.get_universe_frame_json(entity_limit=3500)
                         await websocket.send_text(raw_frame)
+                        bytes_sent += len(raw_frame)
+                        elapsed = time.perf_counter() - window_start
+                        if elapsed >= 1.0:
+                            app.state.ws_kbps = round((bytes_sent / 1024.0) / elapsed, 2)
+                            window_start = time.perf_counter()
+                            bytes_sent = 0
                     except sqlite3.OperationalError as exc:
                         await websocket.send_json({"waiting": True, "detail": str(exc)})
                 else:
-                    await websocket.send_json({"waiting": True, "detail": "Waiting for manifest.sqlite3"})
+                    await websocket.send_json({"waiting": True, "detail": "Đang chờ manifest.sqlite3"})
                 await asyncio.sleep(delay)
         except WebSocketDisconnect:
             return
 
+
+def create_godeye_app(
+    db_path: str | Path,
+    *,
+    backup_dir: str | Path | None = None,
+    sliding_window_ticks: int = 10000,
+    ws_interval_ms: int = 250,
+) -> FastAPI:
+    """Create configured FastAPI GodEye v2 app connected Read-Only to manifest.sqlite3. # [ALIFE-V2-T019]"""
+    resolved_db = Path(db_path)
+    queries = GodEyeQueries(resolved_db, sliding_window_ticks=sliding_window_ticks, backup_dir=backup_dir)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            queries.close()
+
+    app = FastAPI(title="A-Life GodEye Studio v2.0", version="2.0.0", lifespan=_lifespan)
+    app.state.queries = queries
+    app.state.ws_kbps = 0.0
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    _register_v1_routes(app, queries, resolved_db)
+    _register_v2_routes(app, queries)
+    _register_ws_route(app, queries, resolved_db, ws_interval_ms)
     return app
 
 
@@ -125,4 +223,4 @@ def _safe_query(fn: Any) -> Any:
     try:
         return fn()
     except sqlite3.OperationalError as exc:
-        raise HTTPException(status_code=503, detail=f"Database warming up: {exc}") from exc
+        raise HTTPException(status_code=503, detail=f"Cơ sở dữ liệu đang khởi tạo: {exc}") from exc

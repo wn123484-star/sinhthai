@@ -1,0 +1,197 @@
+// Tab 3: 8 Deep Ecology Metrics + Gridlined Hover Charts [ALIFE-V2-T033]
+(function (global) {
+  "use strict";
+
+  function drawLineChart(canvas, series, history, titleFmt) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(280, rect.width || 400);
+    canvas.height = Math.max(180, rect.height || 220);
+    const ctx = canvas.getContext("2d");
+    const pal = global.GodEyeTheme.palette();
+    ctx.fillStyle = pal.chartBg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const padL = 46, padR = 14, padT = 22, padB = 24;
+    const w = canvas.width - padL - padR;
+    const h = canvas.height - padT - padB;
+    if (!history || history.length < 2) {
+      ctx.fillStyle = pal.chartText;
+      ctx.font = "12px system-ui";
+      ctx.fillText("Đang tích lũy chuỗi dữ liệu...", padL, padT + 25);
+      return;
+    }
+
+    let maxVal = 1;
+    for (const row of history) {
+      for (const s of series) maxVal = Math.max(maxVal, Number(s.get(row) || 0));
+    }
+
+    // Coordinate Grid
+    ctx.strokeStyle = pal.chartGrid;
+    ctx.fillStyle = pal.chartText;
+    ctx.font = "10px system-ui";
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + (h * g) / 4;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + w, y);
+      ctx.stroke();
+      const val = Math.round(maxVal * (1 - g / 4));
+      ctx.fillText(String(val), 4, y + 3);
+    }
+
+    // Legend top
+    let lx = padL;
+    for (const s of series) {
+      ctx.fillStyle = s.color;
+      ctx.fillRect(lx, 7, 10, 7);
+      ctx.fillStyle = pal.chartText;
+      ctx.fillText(s.label, lx + 14, 14);
+      lx += ctx.measureText(s.label).width + 26;
+    }
+
+    // Series curves
+    for (const s of series) {
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      history.forEach((row, i) => {
+        const x = padL + (i / (history.length - 1)) * w;
+        const y = padT + h - (Number(s.get(row) || 0) / maxVal) * h;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    // Interactive hover tooltip
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left - padL;
+      const idx = Math.max(0, Math.min(history.length - 1, Math.round((mx / w) * (history.length - 1))));
+      const row = history[idx];
+      canvas.title = titleFmt ? titleFmt(row) : `Tick ${row.tick}: ${series.map((s) => `${s.label}=${s.get(row)}`).join(", ")}`;
+    };
+  }
+
+  class TabAnalytics {
+    async refresh() {
+      try {
+        const data = await global.GodEyeApi.getAnalytics();
+        this._renderSummary(data);
+        this._renderCharts(data);
+      } catch (err) {
+        global.GodEyeApi.showToast(`Lỗi tải phân tích sinh thái: ${err.message}`, true);
+      }
+    }
+
+    _renderSummary(d) {
+      const scoreEl = document.getElementById("health-score-val");
+      const verdictEl = document.getElementById("health-verdict-text");
+      const ledgerEl = document.getElementById("analytics-ledger-badge");
+      const kpisEl = document.getElementById("analytics-mini-kpis");
+
+      if (scoreEl) scoreEl.textContent = `${d.health?.score ?? 0} / 100`;
+      if (verdictEl) verdictEl.textContent = d.health?.verdict_vi || "";
+      if (ledgerEl) {
+        const delta = d.energy_audit?.delta ?? 0;
+        ledgerEl.textContent = delta === 0 ? "⚖️ Bảo toàn ΔE = 0 (Tuyệt đối)" : `⚠️ Sai lệch ΔE = ${delta}`;
+      }
+      if (kpisEl) {
+        const sh = d.shannon || {}, vr = d.vital_rates_100t || {}, dc = d.depth_and_caves || {};
+        kpisEl.innerHTML = `
+          <div class="mini-stat"><span>Shannon H'</span><strong>${sh.h_index ?? 0}</strong></div>
+          <div class="mini-stat"><span>Loài đang sống</span><strong>${sh.active_species ?? 0}</strong></div>
+          <div class="mini-stat"><span>Sinh / Tử (100t)</span><strong>+${vr.births_net ?? 0} / -${vr.deaths_net ?? 0}</strong></div>
+          <div class="mini-stat"><span>Thế hệ Max</span><strong>Gen ${dc.max_generation ?? 0}</strong></div>
+          <div class="mini-stat"><span>Hang đào (L2–L5)</span><strong>${dc.dug_tunnels ?? 0} hang</strong></div>
+          <div class="mini-stat"><span>Tỷ lệ có gen DIG</span><strong>${d.dna_complexity?.dig_gene_pct ?? 0}%</strong></div>
+        `;
+      }
+
+      const brainsEl = document.getElementById("top-brains-list");
+      if (brainsEl) {
+        const list = d.top_brains || [];
+        brainsEl.innerHTML = list.length
+          ? list.map((b, i) => `
+              <div class="ev-row">
+                <strong>#${i + 1} (${b.share_pct}% • ${b.count} cá thể)</strong>
+                <div class="muted"><code>${b.sequence}</code></div>
+              </div>
+            `).join("")
+          : `<p class="muted">Chưa có sinh vật sống để thống kê bản năng.</p>`;
+      }
+    }
+
+    _renderCharts(d) {
+      const hist = d.history || [];
+      drawLineChart(
+        document.getElementById("chart-trophic"),
+        [
+          { label: "Ăn cỏ", color: "#34d399", get: (r) => r.herbivores },
+          { label: "Ăn thịt", color: "#f43f5e", get: (r) => r.predators },
+          { label: "Dọn rác", color: "#f59e0b", get: (r) => r.scavengers },
+          { label: "Thức ăn", color: "#38bdf8", get: (r) => r.food_count },
+        ],
+        hist
+      );
+      drawLineChart(
+        document.getElementById("chart-energy"),
+        [{ label: "Tổng Năng Lượng", color: "#38bdf8", get: (r) => r.total_energy }],
+        hist
+      );
+      drawLineChart(
+        document.getElementById("chart-shannon"),
+        [
+          { label: "Số loài", color: "#c084fc", get: (r) => r.species_count },
+          { label: "Số tế bào", color: "#34d399", get: (r) => r.cells },
+        ],
+        hist
+      );
+
+      // Bar-style DNA Complexity summary on chart-dna
+      const dnaC = document.getElementById("chart-dna");
+      if (dnaC) {
+        const rect = dnaC.getBoundingClientRect();
+        dnaC.width = Math.max(280, rect.width || 380);
+        dnaC.height = Math.max(180, rect.height || 220);
+        const ctx = dnaC.getContext("2d");
+        const pal = global.GodEyeTheme.palette();
+        ctx.fillStyle = pal.chartBg;
+        ctx.fillRect(0, 0, dnaC.width, dnaC.height);
+        const cx = d.dna_complexity || {};
+        const bars = [
+          { lbl: `Thị giác TB (${cx.avg_vision ?? 0}/3)`, pct: ((cx.avg_vision || 0) / 3) * 100, col: "#38bdf8" },
+          { lbl: `Max AP TB (${cx.avg_max_ap ?? 1}/5)`, pct: ((cx.avg_max_ap || 0) / 5) * 100, col: "#34d399" },
+          { lbl: `Hiệu suất TB (${cx.avg_efficiency_pct ?? 0}%)`, pct: cx.avg_efficiency_pct || 0, col: "#a855f7" },
+          { lbl: `Có gen DIG (${cx.dig_gene_pct ?? 0}%)`, pct: cx.dig_gene_pct || 0, col: "#f59e0b" },
+          { lbl: `Có độc Toxic (${cx.toxic_pct ?? 0}%)`, pct: cx.toxic_pct || 0, col: "#f43f5e" },
+        ];
+        bars.forEach((b, idx) => {
+          const y = 20 + idx * 34;
+          ctx.fillStyle = pal.chartText;
+          ctx.font = "11px system-ui";
+          ctx.fillText(b.lbl, 12, y);
+          ctx.fillStyle = pal.chartGrid;
+          ctx.fillRect(12, y + 6, dnaC.width - 24, 10);
+          ctx.fillStyle = b.col;
+          ctx.fillRect(12, y + 6, ((dnaC.width - 24) * Math.min(100, b.pct)) / 100, 10);
+        });
+      }
+
+      drawLineChart(
+        document.getElementById("chart-waste"),
+        [
+          { label: ".dung", color: "#f59e0b", get: (r) => r.dung_count },
+          { label: "Rác trơ", color: "#c084fc", get: (r) => r.inert_count },
+          { label: ".virx", color: "#f43f5e", get: (r) => r.virx_count },
+        ],
+        hist
+      );
+    }
+  }
+
+  global.TabAnalytics = TabAnalytics;
+})(window);

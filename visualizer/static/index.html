@@ -1,127 +1,343 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi" data-theme="night">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A-Life GodEye Studio v1.0.0</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>A-Life GodEye Studio v2.0 — Quan Trắc Tiến Hóa Sinh Học</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top HUD -->
-    <header class="top-hud glass">
+    <!-- Thanh Đỉnh 1 Hàng Gọn (Header Telemetry + Nút Nhanh + Sáng/Tối) [ALIFE-V2-T022] -->
+    <header class="top-bar">
       <div class="brand-cluster">
-        <div class="brand-orb"></div>
+        <div class="brand-orb" aria-hidden="true">🧬</div>
         <div>
-          <div class="brand-title">GodEye Studio <span class="ver-pill">v1.0.0</span></div>
-          <div class="brand-sub">
-            <span class="ro-pill">SQLite WAL • ?mode=ro</span>
-            <span id="ws-status" class="ws-pill offline">CONNECTING</span>
-            <span id="lod-badge" class="lod-pill">LOD: MACRO</span>
+          <h1 class="brand-title">A-Life GodEye <span class="ver-pill">v2.0</span></h1>
+          <div class="ws-line">
+            <span id="ws-dot" class="dot offline"></span>
+            <span id="ws-status">Đang kết nối...</span>
           </div>
         </div>
       </div>
 
       <div class="kpi-strip">
-        <div class="kpi"><span class="kpi-lbl">Tick</span><span id="kpi-tick" class="kpi-val">0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Files</span><span id="kpi-files" class="kpi-val">0 / 20k</span></div>
-        <div class="kpi"><span class="kpi-lbl">Herb</span><span id="kpi-herb" class="kpi-val herb">0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Pred</span><span id="kpi-pred" class="kpi-val pred">0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Scav</span><span id="kpi-scav" class="kpi-val scav">0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Food / Dung</span><span id="kpi-matter" class="kpi-val">0 / 0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Universe Energy</span><span id="kpi-energy" class="kpi-val cyan">0</span></div>
-        <div class="kpi"><span class="kpi-lbl">Season</span><span id="kpi-season" class="kpi-val">SPRING</span></div>
-        <div class="kpi"><span class="kpi-lbl">Tick ms</span><span id="kpi-ms" class="kpi-val">0 ms</span></div>
+        <div class="kpi-pill" title="Chu kỳ thời gian (Tick) hiện tại của vũ trụ">
+          <span class="k">MỐC TICK</span>
+          <strong id="kpi-tick">0</strong>
+        </div>
+        <div class="kpi-pill" title="Chu kỳ khí hậu ảnh hưởng tốc độ rải thức ăn và chi phí sống BMR">
+          <span class="k">KHÍ HẬU</span>
+          <strong id="kpi-season">🌱 Mùa Xuân</strong>
+        </div>
+        <div class="kpi-pill" title="Số lượng sinh vật .cell đang sống (Ăn cỏ / Ăn thịt / Dọn rác)">
+          <span class="k">DÂN SỐ SỐNG</span>
+          <strong id="kpi-cells">0</strong>
+          <small id="kpi-roles" class="sub">0 • 0 • 0</small>
+        </div>
+        <div class="kpi-pill" title="Tổng tệp thực thể hiện tại / Trần Kỷ Băng Hà 19.000 / Trần cứng 20.000">
+          <span class="k">SỨC CHỨA TỆP</span>
+          <strong id="kpi-files">0 / 20.000</strong>
+        </div>
+        <div class="kpi-pill energy-ok" id="kpi-energy-badge" title="Định luật Bảo toàn Năng lượng số nguyên tuyệt đối (ΔE = 0)">
+          <span class="k">BẢO TOÀN ΔE</span>
+          <strong id="kpi-energy">0</strong>
+        </div>
       </div>
 
-      <div id="alert-strip" class="alert-strip hidden"></div>
+      <div class="quick-actions">
+        <button id="btn-pause-resume" class="btn-ctl primary" title="Tạm dừng hoặc tiếp tục vòng lặp vũ trụ">⏸️ Tạm dừng</button>
+        <div class="speed-group" title="Tốc độ bước Tick của Engine">
+          <button class="btn-spd active" data-speed="1">1x</button>
+          <button class="btn-spd" data-speed="5">5x</button>
+          <button class="btn-spd" data-speed="20">20x</button>
+        </div>
+        <button id="btn-quick-food" class="btn-ctl accent" title="Rải thêm 35 gói thức ăn .food xuống các hang">🌧️ Thả thức ăn</button>
+        <button id="btn-theme-toggle" class="btn-icon" title="Chuyển chế độ Giao diện Sáng (Đĩa Petri) / Tối (Vũ Trụ)" aria-label="Đổi chế độ Sáng Tối">
+          <svg id="icon-sun" class="theme-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="icon-moon" class="theme-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
     </header>
 
-    <!-- God Controls & View Bar -->
-    <section class="control-bar glass">
-      <div class="ctrl-group">
-        <span class="ctrl-title">GOD CONTROLS</span>
-        <button id="btn-pause" class="m3-btn primary" data-cmd="PAUSE">Pause</button>
-        <button id="btn-resume" class="m3-btn tonal" data-cmd="RESUME">Resume</button>
-        <button class="m3-btn chip" data-speed="1">1x</button>
-        <button class="m3-btn chip" data-speed="5">5x</button>
-        <button class="m3-btn chip" data-speed="20">20x</button>
-        <button class="m3-btn tonal" data-cmd="RAIN_FOOD">Rain Food +25</button>
-        <button class="m3-btn tonal" data-season="WINTER">Winter</button>
-        <button class="m3-btn tonal" data-season="SPRING">Spring</button>
-        <button id="btn-ice-age" class="m3-btn danger" data-cmd="TRIGGER_ICE_AGE">Ice Age x10</button>
-        <button class="m3-btn tonal" data-cmd="COLLAPSE_FOLDER">Collapse L2+</button>
-        <button class="m3-btn tonal" data-cmd="SNAPSHOT_NOW">Snapshot .zip</button>
-      </div>
-      <div class="ctrl-group">
-        <label class="toggle-chip">
-          <input id="chk-heatmap" type="checkbox" checked />
-          <span>Pheromone Heatmap (_Pxx)</span>
-        </label>
-        <button id="btn-zoom-in" class="m3-btn icon">+</button>
-        <button id="btn-zoom-out" class="m3-btn icon">-</button>
-        <button id="btn-zoom-reset" class="m3-btn tonal">Reset View</button>
-      </div>
-    </section>
+    <!-- Thanh 5 Tab Dịch Vụ Thông Minh [ALIFE-V2-T022] -->
+    <nav class="tab-bar" role="tablist" aria-label="Điều hướng GodEye Studio">
+      <button class="nav-tab active" data-tab="universe" role="tab">🌌 Vũ Trụ Trực Tiếp</button>
+      <button class="nav-tab" data-tab="lineage" role="tab">🌳 Phả Hệ &amp; Chắt Lọc Gen</button>
+      <button class="nav-tab" data-tab="analytics" role="tab">📊 Sinh Thái &amp; Chỉ Số</button>
+      <button class="nav-tab" data-tab="telemetry" role="tab">⚡ Hiệu Năng &amp; FPS</button>
+      <button class="nav-tab" data-tab="admin" role="tab">🛡️ Quản Trị, Reset &amp; Sao Lưu</button>
+    </nav>
 
-    <!-- Main Workspace: Universe Canvas + Microscope Inspector -->
-    <main class="workspace-grid">
-      <section class="canvas-stage glass">
-        <canvas id="universe-canvas"></canvas>
-        <div class="canvas-legend">
-          <span><i class="dot herb"></i>Herbivore</span>
-          <span><i class="dot pred"></i>Predator</span>
-          <span><i class="dot scav"></i>Scavenger</span>
-          <span><i class="dot food"></i>.food</span>
-          <span><i class="dot dung"></i>.dung</span>
-          <span><i class="dot virx"></i>.virx</span>
-          <span><i class="dot waste"></i>Inert</span>
-          <span class="hint">Wheel: Zoom (Microscope Mode) • Drag: Pan • Click Cell: Inspect</span>
+    <!-- Nội Dung Chính Theo Tab -->
+    <main class="main-stage">
+      <!-- TAB 1: VŨ TRỤ TRỰC TIẾP (TOÀN MÀN HÌNH + KÍNH HIỂN VI PHẢI) -->
+      <section id="tab-universe" class="tab-panel active">
+        <div class="universe-layout">
+          <div class="canvas-stage" id="universe-wrap">
+            <canvas id="universe-canvas"></canvas>
+
+            <!-- Cảnh báo Đỏ & Tuyệt Chủng -->
+            <div class="hud-top-left">
+              <div id="alert-bar" class="alert-stack"></div>
+              <div id="extinction-banner" class="extinction-card hidden">
+                <strong>🚨 TUYỆT CHỦNG TOÀN VŨ TRỤ</strong>
+                <span id="extinction-desc">Dân số sống đã về 0.</span>
+                <button id="btn-reseed-now" class="btn-ctl warn">🌱 Tái khởi sinh ngay</button>
+              </div>
+            </div>
+
+            <!-- Thanh Công Cụ Nổi Trên Canvas -->
+            <div class="hud-top-right">
+              <div class="hud-badges">
+                <span id="hud-fps" class="pill-hud">FPS: --</span>
+                <span id="hud-lod" class="pill-hud">Góc nhìn: Toàn cảnh</span>
+                <span id="hud-caves" class="pill-hud">Hang: 0</span>
+              </div>
+              <div class="hud-toggles">
+                <label class="chk-pill" title="Lớp phủ mật độ mùi Pheromone (_Pxx)"><input type="checkbox" id="chk-heatmap" checked /> Mùi _Pxx</label>
+                <label class="chk-pill" title="Hiển thị đường hầm nối hang L1–L5"><input type="checkbox" id="chk-tunnels" checked /> Đường hầm</label>
+                <label class="chk-pill" title="Hiển thị nhãn tên hang và sức chứa"><input type="checkbox" id="chk-labels" checked /> Nhãn hang</label>
+                <button id="btn-zoom-in" class="btn-mini" title="Phóng to">+</button>
+                <button id="btn-zoom-out" class="btn-mini" title="Thu nhỏ">−</button>
+                <button id="btn-zoom-reset" class="btn-mini" title="Đặt lại góc nhìn trung tâm">⟲</button>
+                <button id="btn-toggle-inspector" class="btn-mini" title="Mở / Đóng Kính Hiển Vi">🔬</button>
+              </div>
+            </div>
+
+            <!-- Mini-Map L1-L5 & Chú Giải Sinh Học -->
+            <div class="hud-bottom-left">
+              <canvas id="minimap-canvas" width="144" height="108" title="Bản đồ thu nhỏ hang L1–L5 (click để dịch chuyển)"></canvas>
+              <div class="legend-card">
+                <span><i class="lg-dot herb"></i> Ăn cỏ</span>
+                <span><i class="lg-dot pred"></i> Ăn thịt</span>
+                <span><i class="lg-dot scav"></i> Dọn rác</span>
+                <span><i class="lg-dot food"></i> Thức ăn .food</span>
+                <span><i class="lg-dot dung"></i> Phân rã .dung</span>
+                <span><i class="lg-dot virx"></i> Vi-rút .virx</span>
+                <span><i class="lg-dot inert"></i> Rác trơ</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Kính Hiển Vi Ngữ Cảnh Bên Phải [ALIFE-V2-T030] -->
+          <aside id="inspector-drawer" class="inspector-drawer">
+            <div class="drawer-head">
+              <h2>🔬 Kính Hiển Vi Ngữ Cảnh</h2>
+              <button id="btn-close-inspector" class="btn-mini" aria-label="Đóng">✕</button>
+            </div>
+            <div id="inspector-body" class="drawer-body">
+              <div class="empty-note">
+                Nhấp vào bất kỳ <strong>Sinh vật (.cell)</strong>, <strong>Vật chất (.food/.dung/.virx/rác)</strong> hoặc <strong>Hang động (L1–L5)</strong> trên bản đồ để soi chi tiết, bám theo hoặc chắt lọc lưu vào Ngân hàng Gen.
+              </div>
+            </div>
+          </aside>
         </div>
       </section>
 
-      <aside id="inspector-panel" class="inspector glass">
-        <div class="panel-head">
-          <h2>Microscope Inspector</h2>
-          <span id="insp-id" class="mono muted">Click any organism</span>
+      <!-- TAB 2: PHẢ HỆ & CHẮT LỌC GEN [ALIFE-V2-T031..T032] -->
+      <section id="tab-lineage" class="tab-panel">
+        <div class="panel-scroll">
+          <div class="lineage-grid">
+            <div class="glass-card span-2">
+              <div class="card-head">
+                <h2>🌳 Cây Phả Hệ Tiến Hóa (L1–L5 &amp; Biến Dị)</h2>
+                <div class="toolbar">
+                  <input id="lineage-search" class="txt-input" placeholder="Tìm tên loài hoặc mã hash..." />
+                  <select id="lineage-filter" class="sel-input">
+                    <option value="all">Tất cả loài</option>
+                    <option value="alive">Đang sống</option>
+                    <option value="extinct">Đã tuyệt chủng</option>
+                  </select>
+                  <button id="btn-compare-clear" class="btn-ctl">Xóa so sánh</button>
+                </div>
+              </div>
+              <canvas id="lineage-canvas" class="viz-canvas tall"></canvas>
+              <div id="lineage-species-grid" class="species-chip-grid"></div>
+            </div>
+
+            <div class="glass-card" id="compare-card">
+              <div class="card-head"><h2>⚖️ So Sánh Trực Tiếp 2 Loài</h2></div>
+              <div id="compare-body" class="card-body"><p class="muted">Chọn 2 loài từ danh sách hoặc cây phả hệ để đặt cạnh nhau.</p></div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-head">
+                <h2>🧬 Ngân Hàng Gen Đã Chắt Lọc (Bền Vững Qua Reset)</h2>
+                <div class="toolbar">
+                  <button id="btn-gb-import" class="btn-ctl">📥 Nhập .json</button>
+                  <input type="file" id="file-gb-import" accept=".json" class="hidden" />
+                </div>
+              </div>
+              <div id="gene-bank-list" class="gb-list"></div>
+              <div class="gb-actions-bar">
+                <button id="btn-gb-reset-seed" class="btn-ctl primary">🚀 Reset &amp; Khởi chạy từ nhánh đã chọn</button>
+                <button id="btn-gb-inject-seed" class="btn-ctl accent">💉 Cấy nhánh vào vũ trụ hiện tại</button>
+              </div>
+            </div>
+
+            <div class="glass-card span-2">
+              <div class="card-head"><h2>🦴 Bảo Tàng Hóa Thạch Tiến Hóa</h2></div>
+              <div id="fossils-grid" class="fossil-grid"></div>
+            </div>
+          </div>
         </div>
-        <div class="microscope-box">
-          <canvas id="inspector-canvas" width="200" height="170"></canvas>
-          <div id="insp-species-badge" class="species-pill muted">No specimen selected</div>
+      </section>
+
+      <!-- TAB 3: SINH THÁI & 8 CHỈ SỐ SÂU [ALIFE-V2-T033] -->
+      <section id="tab-analytics" class="tab-panel">
+        <div class="panel-scroll">
+          <div class="analytics-header glass-card">
+            <div class="health-score-box">
+              <span class="score-label">ĐIỂM SỨC KHỎE HỆ SINH THÁI</span>
+              <div id="health-score-val" class="score-num">-- / 100</div>
+            </div>
+            <div class="health-verdict">
+              <div id="health-verdict-text">Đang tải dữ liệu phân tích sinh thái...</div>
+              <div id="analytics-ledger-badge" class="pill-ok">⚖️ Bảo toàn ΔE = 0</div>
+            </div>
+            <div class="metric-mini-grid" id="analytics-mini-kpis"></div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="glass-card"><h3>📈 Dân Số Theo 4 Bậc Dinh Dưỡng</h3><canvas id="chart-trophic" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>⚡ Tổng Năng Lượng Vũ Trụ (Nhiệt Động Số Nguyên)</h3><canvas id="chart-energy" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>🌈 Đa Dạng Sinh Học Shannon (H') &amp; Số Hang</h3><canvas id="chart-shannon" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>🧬 Độ Phức Tạp DNA &amp; Tỷ Lệ Gen Đào Hang (DIG)</h3><canvas id="chart-dna" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>♻️ Chất Thải, Rác Trơ &amp; Vùng Đất Chết</h3><canvas id="chart-waste" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>🧠 Top 5 Chuỗi Bản Năng Brain Thống Trị</h3><div id="top-brains-list" class="brains-list"></div></div>
+          </div>
         </div>
-        <div id="insp-body" class="insp-body">
-          <p class="empty-hint">Zoom into any L1–L5 folder planet and click a living .cell, .food, or waste entity to inspect live DNA, brain instincts, parents, and siblings.</p>
+      </section>
+
+      <!-- TAB 4: HIỆU NĂNG & FPS THẬT [ALIFE-V2-T034..T035] -->
+      <section id="tab-telemetry" class="tab-panel">
+        <div class="panel-scroll">
+          <div class="tele-grid">
+            <div class="glass-card">
+              <h3>🖥️ Trình Duyệt &amp; Đồ Họa Canvas 60 FPS</h3>
+              <div id="tele-browser-kpis" class="tele-kpis"></div>
+              <canvas id="chart-fps" class="viz-canvas"></canvas>
+              <div class="gfx-controls">
+                <label>Mức đồ họa:
+                  <select id="sel-gfx-quality" class="sel-input">
+                    <option value="low">Tiết kiệm (100% LOD hạt)</option>
+                    <option value="balanced">Cân bằng</option>
+                    <option value="high" selected>Siêu mượt 60 FPS</option>
+                  </select>
+                </label>
+                <label class="chk-pill"><input type="checkbox" id="chk-fx-trails" checked /> Vệt bơi</label>
+                <label class="chk-pill"><input type="checkbox" id="chk-fx-dig" checked /> Tia đào hầm</label>
+                <label class="chk-pill"><input type="checkbox" id="chk-fx-glow" checked /> Hào quang</label>
+              </div>
+            </div>
+
+            <div class="glass-card">
+              <h3>⚙️ CPU, RAM &amp; Thời Gian Từng Pha Engine</h3>
+              <div id="tele-backend-kpis" class="tele-kpis"></div>
+              <canvas id="chart-phases" class="viz-canvas"></canvas>
+            </div>
+
+            <div class="glass-card span-2">
+              <h3>💾 SQLite WAL, Ổ Đĩa &amp; Ngưỡng Bảo Vệ Kỷ Băng Hà</h3>
+              <div id="tele-storage-bars" class="storage-bars"></div>
+            </div>
+          </div>
         </div>
-      </aside>
+      </section>
+
+      <!-- TAB 5: QUẢN TRỊ, RESET & SAO LƯU [ALIFE-V2-T036..T037] -->
+      <section id="tab-admin" class="tab-panel">
+        <div class="panel-scroll">
+          <div class="admin-grid">
+            <div class="glass-card danger-zone">
+              <h3>🔄 Reset Toàn Bộ Vũ Trụ (Xác Nhận 2 Bước)</h3>
+              <p class="muted">Đưa vũ trụ về Tick = 0 với ΔE = 0. Ngân hàng Gen &amp; bản sao lưu .zip luôn được bảo toàn an toàn.</p>
+              <label class="chk-line"><input type="checkbox" id="chk-reset-backup" checked /> Tự động lưu Snapshot .zip trước khi Reset</label>
+              <div class="form-row">
+                <label>Chế độ Thủy tổ:
+                  <select id="sel-reset-mode" class="sel-input">
+                    <option value="random">Thủy tổ tự nhiên mặc định (gồm nhánh DIG)</option>
+                    <option value="gene_bank">Khởi sinh từ nhánh đã chọn ở Ngân hàng Gen</option>
+                  </select>
+                </label>
+                <label>Số cá thể khởi tạo:
+                  <input id="inp-reset-count" type="number" min="6" max="48" value="24" class="num-input" />
+                </label>
+              </div>
+              <div id="reset-step1"><button id="btn-reset-arm" class="btn-ctl danger">⚠️ Khởi động Reset Vũ Trụ</button></div>
+              <div id="reset-step2" class="confirm-box hidden">
+                <span>Xác nhận chắc chắn xóa vũ trụ hiện tại?</span>
+                <button id="btn-reset-confirm" class="btn-ctl danger">✔️ Xác nhận Reset</button>
+                <button id="btn-reset-cancel" class="btn-ctl">Hủy</button>
+              </div>
+            </div>
+
+            <div class="glass-card">
+              <h3>🌦️ Điều Khiển Khí Hậu, Thiên Tai &amp; Tham Số Sống</h3>
+              <div class="btn-grid">
+                <button id="btn-adm-food" class="btn-ctl accent">🌧️ Mưa thức ăn (+40)</button>
+                <button id="btn-adm-winter" class="btn-ctl">❄️ Ép Mùa Đông</button>
+                <button id="btn-adm-spring" class="btn-ctl">🌱 Ép Mùa Xuân</button>
+                <button id="btn-adm-drought" class="btn-ctl warn">🔥 Ép Hạn Hán</button>
+                <button id="btn-adm-ice" class="btn-ctl danger">🧊 Kỷ Băng Hà thử nghiệm</button>
+                <button id="btn-adm-collapse" class="btn-ctl warn">💥 Đánh sập 1 hang</button>
+              </div>
+              <div class="live-tuning">
+                <label>Tốc độ nghỉ mỗi Tick (ms): <input id="inp-tune-delay" type="number" min="0" max="500" value="50" class="num-input" /></label>
+                <label>Tỷ lệ đột biến (%): <input id="inp-tune-mut" type="number" min="1" max="30" value="3" class="num-input" /></label>
+                <label>Gói thức ăn / hang: <input id="inp-tune-food" type="number" min="0" max="20" value="3" class="num-input" /></label>
+                <button id="btn-apply-tuning" class="btn-ctl primary">💾 Áp dụng tham số sống</button>
+              </div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-head">
+                <h3>📦 Quản Lý Bản Sao Lưu Snapshot (.zip)</h3>
+                <button id="btn-snap-now" class="btn-ctl primary">💾 Tạo Snapshot ngay</button>
+              </div>
+              <div id="snapshots-list" class="snap-list"></div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-head">
+                <h3>📜 Nhật Ký Biến Cố Vũ Trụ</h3>
+                <select id="sel-event-filter" class="sel-input">
+                  <option value="">Tất cả sự kiện</option>
+                  <option value="DIG">Đào hang</option>
+                  <option value="SPECIES">Loài mới</option>
+                  <option value="FOSSIL">Hóa thạch</option>
+                  <option value="EXTINCTION">Tuyệt chủng</option>
+                  <option value="RESET">Reset / Tái sinh</option>
+                  <option value="BACKUP">Sao lưu</option>
+                </select>
+              </div>
+              <div id="events-list" class="events-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
-
-    <!-- Bottom Collapsible Analytics Deck -->
-    <section id="bottom-deck" class="bottom-deck glass">
-      <div class="deck-tabs">
-        <div class="tab-buttons">
-          <button class="tab-btn active" data-tab="charts">Population &amp; Thermodynamics</button>
-          <button class="tab-btn" data-tab="lineage">Active Lineage Tree (10k Window)</button>
-          <button class="tab-btn" data-tab="fossils">Fossil Museum</button>
-        </div>
-        <button id="btn-toggle-deck" class="m3-btn chip">Collapse</button>
-      </div>
-
-      <div class="deck-content">
-        <div id="tab-charts" class="tab-pane active">
-          <canvas id="metrics-chart"></canvas>
-        </div>
-        <div id="tab-lineage" class="tab-pane">
-          <div id="lineage-container" class="cards-grid"></div>
-        </div>
-        <div id="tab-fossils" class="tab-pane">
-          <div id="fossils-container" class="cards-grid"></div>
-        </div>
-      </div>
-    </section>
   </div>
 
-  <script src="/static/morphology_renderer.js"></script>
-  <script src="/static/universe_canvas.js"></script>
+  <!-- Toast thông báo -->
+  <div id="toast-box" class="toast-box"></div>
+
+  <!-- Modules v2 -->
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/morphology_v2.js"></script>
+  <script src="/static/js/canvas_universe.js"></script>
+  <script src="/static/js/inspector.js"></script>
+  <script src="/static/js/tab_lineage.js"></script>
+  <script src="/static/js/tab_analytics.js"></script>
+  <script src="/static/js/tab_telemetry.js"></script>
+  <script src="/static/js/tab_admin.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

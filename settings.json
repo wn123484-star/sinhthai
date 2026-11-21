@@ -52,13 +52,14 @@
   },
   "ecology": {
     "initial_biomes": 6,
-    "initial_food_per_biome": 14,
-    "initial_founders_per_biome": 4,
-    "founder_energy": 300,
+    "initial_food_per_biome": 16,
+    "initial_founders_per_biome": 6,
+    "founder_energy": 320,
     "food_spawn_interval": 1,
     "food_spawn_per_biome": 3,
     "virx_spawn_interval": 250,
-    "climate_cycle_ticks": 180
+    "climate_cycle_ticks": 180,
+    "auto_reseed_on_extinction": false
   },
   "dashboard": {
     "host": "127.0.0.1",

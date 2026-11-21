@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS folders (
     pheromone INTEGER NOT NULL DEFAULT 0,
     buffer_until_tick INTEGER NOT NULL DEFAULT 0,
     file_count INTEGER NOT NULL DEFAULT 0,
-    wasteland INTEGER NOT NULL DEFAULT 0
+    wasteland INTEGER NOT NULL DEFAULT 0,
+    created_tick INTEGER NOT NULL DEFAULT 0,
+    dug_by_species TEXT NOT NULL DEFAULT 'GENESIS'
 );
 CREATE TABLE IF NOT EXISTS entities (
     entity_id TEXT PRIMARY KEY,
@@ -105,6 +107,16 @@ CREATE TABLE IF NOT EXISTS simulation_meta (
     meta_key TEXT PRIMARY KEY,
     meta_value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS event_timeline (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tick INTEGER NOT NULL,
+    created_ts REAL NOT NULL,
+    category TEXT NOT NULL,
+    level TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_events_tick ON event_timeline(tick DESC);
 CREATE INDEX IF NOT EXISTS idx_entities_folder ON entities(folder_id);
 CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead);
 CREATE INDEX IF NOT EXISTS idx_entities_species ON entities(species_hash);
@@ -124,6 +136,8 @@ class FolderRecord:
     buffer_until_tick: int = 0
     file_count: int = 0
     wasteland: int = 0
+    created_tick: int = 0
+    dug_by_species: str = "GENESIS"
 
 
 @dataclass
@@ -179,12 +193,13 @@ def generate_cell_filename(tick: int, parent_m: str, parent_f: str, queue_index:
 
 
 class WorldMemoryCache:
-    """In-memory state cache flushed to SQLite WAL in one atomic transaction per tick. # [ALIFE-T006]"""
+    """In-memory state cache flushed to SQLite WAL in one atomic transaction per tick. # [ALIFE-V2-T006]"""
 
     def __init__(self) -> None:
         self.folders: dict[str, FolderRecord] = {}
         self.folder_by_path: dict[str, str] = {}
         self.entities: dict[str, EntityRecord] = {}
+        self.entity_folder: dict[str, str] = {}
         self.folder_entities: dict[str, set[str]] = {}
         self.live_cell_ids: set[str] = set()
         self.pher_ids: set[str] = set()
@@ -198,8 +213,18 @@ class WorldMemoryCache:
         self.dirty_species: set[str] = set()
         self.pending_fossils: list[dict[str, Any]] = []
         self.pending_metrics: list[tuple[Any, ...]] = []
+        self.pending_events: list[tuple[int, float, str, str, str, str]] = []
         self.pending_meta: dict[str, str] = {}
+        self.recent_fx: list[dict[str, Any]] = []
         self._id_seq: int = 0
+
+    def push_fx(self, fx: dict[str, Any]) -> None:
+        self.recent_fx.append(fx)
+        if len(self.recent_fx) > 80:
+            self.recent_fx = self.recent_fx[-60:]
+
+    def log_event(self, tick: int, category: str, level: str, title: str, detail_json: str = "{}") -> None:
+        self.pending_events.append((int(tick), time.time(), str(category), str(level), str(title), str(detail_json)))
 
     def next_entity_id(self, prefix: str = "E") -> str:
         self._id_seq += 1
@@ -228,14 +253,20 @@ class WorldMemoryCache:
 
     def upsert_entity(self, ent: EntityRecord) -> None:
         old = self.entities.get(ent.entity_id)
-        if old is None or old.folder_id != ent.folder_id or old.rel_path != ent.rel_path or old.ext != ent.ext or old.is_dead != ent.is_dead or old.species_hash != ent.species_hash:
+        prev_fid = self.entity_folder.get(ent.entity_id)
+        if prev_fid is None and old is not None:
+            prev_fid = old.folder_id
+        if prev_fid is None or prev_fid != ent.folder_id or old is None or old.rel_path != ent.rel_path or old.ext != ent.ext or old.is_dead != ent.is_dead or old.species_hash != ent.species_hash:
             ent.struct_dirty = True
-        if old is not None and old.folder_id != ent.folder_id:
-            self.folder_entities.get(old.folder_id, set()).discard(ent.entity_id)
-            if old.folder_id in self.folders:
-                self.folders[old.folder_id].file_count = len(self.folder_entities.get(old.folder_id, ()))
-                self.dirty_folders.add(old.folder_id)
+        if prev_fid is not None and prev_fid != ent.folder_id:
+            prev_set = self.folder_entities.get(prev_fid)
+            if prev_set is not None and ent.entity_id in prev_set:
+                prev_set.discard(ent.entity_id)
+                if prev_fid in self.folders:
+                    self.folders[prev_fid].file_count = len(prev_set)
+                    self.dirty_folders.add(prev_fid)
         self.entities[ent.entity_id] = ent
+        self.entity_folder[ent.entity_id] = ent.folder_id
         fset = self.folder_entities.setdefault(ent.folder_id, set())
         fset.add(ent.entity_id)
         if ent.folder_id in self.folders:
@@ -266,13 +297,14 @@ class WorldMemoryCache:
 
     def remove_entity(self, entity_id: str) -> EntityRecord | None:
         ent = self.entities.pop(entity_id, None)
-        if ent is not None:
-            fset = self.folder_entities.get(ent.folder_id)
-            if fset is not None:
+        prev_fid = self.entity_folder.pop(entity_id, None)
+        for fid in {f for f in (prev_fid, ent.folder_id if ent is not None else None) if f}:
+            fset = self.folder_entities.get(fid)
+            if fset is not None and entity_id in fset:
                 fset.discard(entity_id)
-                if ent.folder_id in self.folders:
-                    self.folders[ent.folder_id].file_count = len(fset)
-                    self.dirty_folders.add(ent.folder_id)
+                if fid in self.folders:
+                    self.folders[fid].file_count = len(fset)
+                    self.dirty_folders.add(fid)
         self.live_cell_ids.discard(entity_id)
         self.pher_ids.discard(entity_id)
         self.virx_ids.discard(entity_id)
@@ -309,7 +341,27 @@ class StateDB:
         self.conn.row_factory = sqlite3.Row
         self._configure_pragmas()
         self.conn.executescript(SCHEMA_SQL)
+        self._ensure_v2_columns()
         self.conn.commit()
+
+    def _ensure_v2_columns(self) -> None:
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(folders)").fetchall()}
+        if "created_tick" not in cols:
+            self.conn.execute("ALTER TABLE folders ADD COLUMN created_tick INTEGER NOT NULL DEFAULT 0")
+        if "dug_by_species" not in cols:
+            self.conn.execute("ALTER TABLE folders ADD COLUMN dug_by_species TEXT NOT NULL DEFAULT 'GENESIS'")
+
+    def reset_all_tables(self) -> None:
+        """Atomically wipe universe state tables for RESET_UNIVERSE while preserving god_commands. # [ALIFE-V2-T012]"""
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN IMMEDIATE;")
+            for tbl in ("entities", "folders", "metrics_history", "species_registry", "fossils", "simulation_meta", "event_timeline"):
+                cur.execute(f"DELETE FROM {tbl}")
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def _configure_pragmas(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL;")
@@ -388,8 +440,8 @@ class StateDB:
                     """
                     INSERT OR REPLACE INTO folders (
                         folder_id, parent_id, rel_path, level, biome, pheromone,
-                        buffer_until_tick, file_count, wasteland
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        buffer_until_tick, file_count, wasteland, created_tick, dug_by_species
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [self._folder_tuple(cache.folders[fid]) for fid in cache.dirty_folders if fid in cache.folders],
                 )
@@ -437,6 +489,11 @@ class StateDB:
                     "INSERT OR REPLACE INTO simulation_meta (meta_key, meta_value) VALUES (?, ?)",
                     list(cache.pending_meta.items()),
                 )
+            if cache.pending_events:
+                cur.executemany(
+                    "INSERT INTO event_timeline (tick, created_ts, category, level, title, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+                    cache.pending_events,
+                )
             self.conn.commit()
         except Exception:
             self.conn.rollback()
@@ -448,6 +505,7 @@ class StateDB:
         cache.dirty_species.clear()
         cache.pending_fossils.clear()
         cache.pending_metrics.clear()
+        cache.pending_events.clear()
         cache.pending_meta.clear()
 
     @staticmethod
@@ -466,6 +524,7 @@ class StateDB:
         return (
             f.folder_id, f.parent_id, f.rel_path, int(f.level), f.biome,
             int(f.pheromone), int(f.buffer_until_tick), int(f.file_count), int(f.wasteland),
+            int(f.created_tick), str(f.dug_by_species),
         )
 
     @staticmethod
@@ -480,6 +539,7 @@ class StateDB:
     def load_into_cache(self, cache: WorldMemoryCache) -> dict[str, str]:
         """Hydrate WorldMemoryCache and simulation metadata from SQLite (recovery). # [ALIFE-T005]"""
         for row in self.conn.execute("SELECT * FROM folders"):
+            keys = row.keys()
             rec = FolderRecord(
                 folder_id=row["folder_id"],
                 parent_id=row["parent_id"],
@@ -490,6 +550,8 @@ class StateDB:
                 buffer_until_tick=int(row["buffer_until_tick"]),
                 file_count=int(row["file_count"]),
                 wasteland=int(row["wasteland"]),
+                created_tick=int(row["created_tick"]) if "created_tick" in keys else 0,
+                dug_by_species=row["dug_by_species"] if "dug_by_species" in keys else "GENESIS",
             )
             cache.folders[rec.folder_id] = rec
             cache.folder_by_path[rec.rel_path] = rec.folder_id
@@ -526,6 +588,7 @@ class StateDB:
                 struct_dirty=False,
             )
             cache.entities[ent.entity_id] = ent
+            cache.entity_folder[ent.entity_id] = ent.folder_id
             cache.folder_entities.setdefault(ent.folder_id, set()).add(ent.entity_id)
             cache._sync_type_sets(ent)
             digits = "".join(ch for ch in ent.entity_id if ch.isdigit())

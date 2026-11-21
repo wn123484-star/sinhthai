@@ -18,8 +18,8 @@ class ClimateModifiers:
 SEASON_PROFILES = {
     "SPRING": ClimateModifiers("SPRING", bmr_multiplier=1, food_spawn_num=3, food_spawn_den=2),
     "SUMMER": ClimateModifiers("SUMMER", bmr_multiplier=1, food_spawn_num=1, food_spawn_den=1),
-    "WINTER": ClimateModifiers("WINTER", bmr_multiplier=2, food_spawn_num=1, food_spawn_den=2),
-    "DROUGHT": ClimateModifiers("DROUGHT", bmr_multiplier=1, food_spawn_num=1, food_spawn_den=4),
+    "WINTER": ClimateModifiers("WINTER", bmr_multiplier=2, food_spawn_num=2, food_spawn_den=3),
+    "DROUGHT": ClimateModifiers("DROUGHT", bmr_multiplier=1, food_spawn_num=1, food_spawn_den=2),
 }
 SEASON_ORDER = ("SPRING", "SUMMER", "WINTER", "DROUGHT")
 

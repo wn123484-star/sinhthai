@@ -127,7 +127,9 @@ def handle_reproduction(
     phys = engine.settings.physics
     mate = find_compatible_mate(engine, mother)
     raw_child_dna = crossover_dna(mother.get_dna(), mate.get_dna() if mate else None, engine.rng)
-    child_dna, shed_ext = mutate_dna(raw_child_dna, engine.rng, phys.mutation_rate_pct)
+    mut_rate = getattr(engine, "live_mutation_rate_pct", None)
+    eff_mut = int(mut_rate) if mut_rate is not None else phys.mutation_rate_pct
+    child_dna, shed_ext = mutate_dna(raw_child_dna, engine.rng, eff_mut)
 
     child_bmr = compute_dynamic_bmr(child_dna, phys.base_bmr)
     child_energy = (mother.energy * phys.reproduce_share_pct) // 100
@@ -163,6 +165,7 @@ def handle_reproduction(
         pos_y=max(0.1, min(0.9, mother.pos_y + engine.rng.uniform(-0.06, 0.06))),
     )
     engine.cache.upsert_entity(child_rec)
+    engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))
 
     if shed_ext and len(engine.cache.entities) < engine.settings.max_files:
