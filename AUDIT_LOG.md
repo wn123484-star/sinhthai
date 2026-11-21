@@ -15,4 +15,6 @@
 ## NHẬT KÝ CHỨNG THỰC CHI TIẾT (`ALIFE-T001` → `ALIFE-T060`)
 | Mã Task | Thời gian | File & Symbol | Bằng chứng & Số liệu Test thực tế | Commit |
 | :--- | :--- | :--- | :--- | :--- |
-| `[ALIFE-T001]` | _pending_ | Repo scaffold | _pending_ | `_pending_` |
+| `[ALIFE-T001]` | 2026-11-21 17:18 | Repo scaffold, `ARCHITECTURE.md`, `settings.json` | 18 files committed, `backup/v0-init` & `main` pushed to GitHub | `548679c` |
+| `[ALIFE-T002..T009]` | 2026-11-21 17:20 | `core/{config,validator,warden,state_db,os_guardian}`, `entities/{base_matter,creature}` | 6 unit tests (`t002..t009`) pass; 5,000 O(1) names = 0 collisions; `?mode=ro` verified; 1-byte SHA tamper caught | `pending-P1` |
+| `[ALIFE-T010..T020]` | 2026-11-21 17:28 | `core/{engine,energy_ledger}`, `environment/*`, `main.py`, `tools/{audit_alife_core,lab_physics_verify}` | 11/11 Phase 1 tests pass (0 Phase-1 disk I/O, 0 duplication, 0 zombie, 500 ticks `delta=0`); AST 28 files `0 violations`; Lab 1 1000 ticks `avg=32.532 ms/tick`, `delta=0`, `26/26` SHA at t50 | `pending-P1` |

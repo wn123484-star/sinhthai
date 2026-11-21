@@ -1,0 +1,220 @@
+"""Spatial L1-L5 biome manager, Topo costs, safe Windows _Pxx sync, and pruning. # [ALIFE-T015]"""
+
+from __future__ import annotations
+
+import random
+import re
+
+from core.config import Settings
+from core.state_db import FolderRecord, WorldMemoryCache
+from core.warden import TheWarden, WallDeniedError
+
+
+BIOMES = ("RUNG", "BIEN", "SAMAC", "HANG", "DAM", "TUYET")
+PHER_SUFFIX_RE = re.compile(r"_P(\d{2})$")
+TOPO_COST_VERTICAL = 1
+TOPO_COST_HORIZONTAL = 2
+
+
+class BiomeManager:
+    """Manages hierarchical L1-L5 directories, pheromone suffixes, collapse, and pruning. # [ALIFE-T015]"""
+
+    def __init__(self, settings: Settings, warden: TheWarden, rng: random.Random) -> None:
+        self.settings = settings
+        self.warden = warden
+        self.rng = rng
+        self._folder_seq = 0
+        self.protected_folder_ids: set[str] = set()
+
+    def _next_token(self) -> str:
+        self._folder_seq += 1
+        return f"F{self._folder_seq:04X}"
+
+    @staticmethod
+    def format_folder_name(level: int, biome: str, token: str, pheromone: int = 0) -> str:
+        clamped = max(0, min(99, int(pheromone)))
+        return f"L{level}_{biome}_{token}_P{clamped:02d}"
+
+    def create_folder(
+        self,
+        cache: WorldMemoryCache,
+        *,
+        parent_id: str | None = None,
+        biome: str | None = None,
+        pheromone: int = 0,
+        protected: bool = False,
+    ) -> FolderRecord:
+        """Create an L1..L5 folder enforced through Warden L5 & 240-char guard. # [ALIFE-T015]"""
+        if parent_id is None:
+            level = 1
+            chosen_biome = biome or self.rng.choice(BIOMES)
+            parent_rel = ""
+        else:
+            parent = cache.folders[parent_id]
+            level = parent.level + 1
+            if level > self.settings.max_depth:
+                raise WallDeniedError(f"Cannot dig below L{self.settings.max_depth}")
+            chosen_biome = biome or parent.biome
+            parent_rel = parent.rel_path
+
+        token = self._next_token()
+        name = self.format_folder_name(level, chosen_biome, token, pheromone)
+        rel_path = f"{parent_rel}\\{name}" if parent_rel else name
+        self.warden.ensure_folder(rel_path)
+
+        fid = f"FLD_{token}"
+        rec = FolderRecord(
+            folder_id=fid,
+            parent_id=parent_id,
+            rel_path=rel_path,
+            level=level,
+            biome=chosen_biome,
+            pheromone=max(0, min(99, int(pheromone))),
+        )
+        cache.upsert_folder(rec)
+        if protected:
+            self.protected_folder_ids.add(fid)
+        return rec
+
+    def get_children(self, cache: WorldMemoryCache, folder_id: str) -> list[FolderRecord]:
+        return [f for f in cache.folders.values() if f.parent_id == folder_id]
+
+    def get_siblings(self, cache: WorldMemoryCache, folder_id: str) -> list[FolderRecord]:
+        cur = cache.folders.get(folder_id)
+        if cur is None:
+            return []
+        return [f for f in cache.folders.values() if f.parent_id == cur.parent_id and f.folder_id != folder_id]
+
+    def visible_folders(self, cache: WorldMemoryCache, folder_id: str, vision: int) -> list[FolderRecord]:
+        """Return folders perceivable according to creature vision (0..3). # [ALIFE-T015]"""
+        cur = cache.folders.get(folder_id)
+        if cur is None:
+            return []
+        result = [cur]
+        if vision >= 1:
+            result.extend(self.get_children(cache, folder_id))
+        if vision >= 2 and cur.parent_id and cur.parent_id in cache.folders:
+            result.append(cache.folders[cur.parent_id])
+        if vision >= 3:
+            result.extend(self.get_siblings(cache, folder_id))
+        return result
+
+    def add_pheromone(self, cache: WorldMemoryCache, folder_id: str, delta: int) -> None:
+        rec = cache.folders.get(folder_id)
+        if rec is None:
+            return
+        new_val = max(0, min(99, rec.pheromone + int(delta)))
+        if new_val != rec.pheromone:
+            rec.pheromone = new_val
+            cache.mark_folder_dirty(folder_id)
+
+    def decay_and_sync_pheromones(self, cache: WorldMemoryCache) -> tuple[int, int]:
+        """Decay pheromone by 1 every 100 ticks and safely sync _Pxx bottom-up. # [ALIFE-T015]"""
+        decayed = 0
+        renamed_ok = 0
+        # Sort deepest L5 -> L1 so child renames happen before parent path changes
+        ordered = sorted(cache.folders.values(), key=lambda f: (-f.level, f.folder_id))
+        for rec in ordered:
+            if rec.pheromone > 0:
+                rec.pheromone -= 1
+                decayed += 1
+                cache.mark_folder_dirty(rec.folder_id)
+            leaf = rec.rel_path.split("\\")[-1]
+            new_leaf = PHER_SUFFIX_RE.sub(f"_P{rec.pheromone:02d}", leaf)
+            if new_leaf == leaf:
+                continue
+            parent_prefix = rec.rel_path[: -(len(leaf) + 1)] if "\\" in rec.rel_path else ""
+            new_rel = f"{parent_prefix}\\{new_leaf}" if parent_prefix else new_leaf
+            if self.warden.safe_rename_folder(rec.rel_path, new_rel):
+                self._apply_subtree_rename(cache, rec.rel_path, new_rel)
+                renamed_ok += 1
+        return decayed, renamed_ok
+
+    @staticmethod
+    def _apply_subtree_rename(cache: WorldMemoryCache, old_rel: str, new_rel: str) -> None:
+        prefix = old_rel + "\\"
+        for folder in list(cache.folders.values()):
+            if folder.rel_path == old_rel or folder.rel_path.startswith(prefix):
+                cache.folder_by_path.pop(folder.rel_path, None)
+                updated = new_rel + folder.rel_path[len(old_rel) :]
+                folder.rel_path = updated
+                cache.folder_by_path[updated] = folder.folder_id
+                cache.mark_folder_dirty(folder.folder_id)
+        for ent in cache.entities.values():
+            if ent.rel_path == old_rel or ent.rel_path.startswith(prefix):
+                ent.rel_path = new_rel + ent.rel_path[len(old_rel) :]
+                cache.mark_entity_dirty(ent.entity_id)
+
+    def collapse_folder(
+        self,
+        cache: WorldMemoryCache,
+        folder_id: str,
+        current_tick: int,
+    ) -> int:
+        """Collapse child folder upward into parent, activating 10-tick 1000-file buffer. # [ALIFE-T015]"""
+        target = cache.folders.get(folder_id)
+        if target is None or not target.parent_id or target.parent_id not in cache.folders:
+            return 0
+        # Collapse descendants first if any
+        for child in self.get_children(cache, folder_id):
+            self.collapse_folder(cache, child.folder_id, current_tick)
+
+        parent = cache.folders[target.parent_id]
+        self.warden.activate_survival_buffer(parent.rel_path, current_tick)
+        parent.buffer_until_tick = current_tick + self.settings.survival_buffer_ticks
+        cache.mark_folder_dirty(parent.folder_id)
+
+        moved = 0
+        for ent in list(cache.folder_entity_list(folder_id)):
+            try:
+                self.warden.move_file(
+                    ent.rel_path,
+                    ent.filename,
+                    parent.rel_path,
+                    ent.filename,
+                    current_tick=current_tick,
+                    dst_count=parent.file_count,
+                )
+            except Exception:
+                # If even 1000-slot buffer overflows, excess entity cannot fit and is dropped safely
+                continue
+            ent.folder_id = parent.folder_id
+            ent.rel_path = parent.rel_path
+            ent.updated_tick = current_tick
+            cache.upsert_entity(ent)
+            moved += 1
+
+        if not cache.folder_entity_list(folder_id):
+            self.warden.prune_empty_folders(
+                [cache.folders[pid].rel_path for pid in self.protected_folder_ids if pid in cache.folders]
+            )
+            cache.remove_folder(folder_id)
+        return moved
+
+    def update_wasteland_flags(self, cache: WorldMemoryCache) -> None:
+        cap = self.settings.folder_capacity
+        for fid, rec in cache.folders.items():
+            ents = cache.folder_entity_list(fid)
+            inert_cnt = sum(1 for e in ents if e.is_inert)
+            new_flag = 1 if (len(ents) >= cap and inert_cnt * 2 >= cap) else 0
+            if new_flag != rec.wasteland:
+                rec.wasteland = new_flag
+                cache.mark_folder_dirty(fid)
+
+    def prune_empty(self, cache: WorldMemoryCache) -> list[str]:
+        """Prune empty folders L5->L1 from both cache and Warden. # [ALIFE-T015]"""
+        protected_paths = [
+            cache.folders[pid].rel_path for pid in self.protected_folder_ids if pid in cache.folders
+        ]
+        self.warden.prune_empty_folders(protected_paths)
+        removed: list[str] = []
+        ordered = sorted(cache.folders.values(), key=lambda f: (-f.level, f.folder_id))
+        for rec in ordered:
+            if rec.folder_id in self.protected_folder_ids:
+                continue
+            has_ents = bool(cache.folder_entities.get(rec.folder_id))
+            has_children = any(other.parent_id == rec.folder_id for other in cache.folders.values())
+            if not has_ents and not has_children:
+                cache.remove_folder(rec.folder_id)
+                removed.append(rec.rel_path)
+        return removed
