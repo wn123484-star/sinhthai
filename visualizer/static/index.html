@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A-Life GodEye Studio v1.0.0</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top HUD -->
+    <header class="top-hud glass">
+      <div class="brand-cluster">
+        <div class="brand-orb"></div>
+        <div>
+          <div class="brand-title">GodEye Studio <span class="ver-pill">v1.0.0</span></div>
+          <div class="brand-sub">
+            <span class="ro-pill">SQLite WAL • ?mode=ro</span>
+            <span id="ws-status" class="ws-pill offline">CONNECTING</span>
+            <span id="lod-badge" class="lod-pill">LOD: MACRO</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi"><span class="kpi-lbl">Tick</span><span id="kpi-tick" class="kpi-val">0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Files</span><span id="kpi-files" class="kpi-val">0 / 20k</span></div>
+        <div class="kpi"><span class="kpi-lbl">Herb</span><span id="kpi-herb" class="kpi-val herb">0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Pred</span><span id="kpi-pred" class="kpi-val pred">0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Scav</span><span id="kpi-scav" class="kpi-val scav">0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Food / Dung</span><span id="kpi-matter" class="kpi-val">0 / 0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Universe Energy</span><span id="kpi-energy" class="kpi-val cyan">0</span></div>
+        <div class="kpi"><span class="kpi-lbl">Season</span><span id="kpi-season" class="kpi-val">SPRING</span></div>
+        <div class="kpi"><span class="kpi-lbl">Tick ms</span><span id="kpi-ms" class="kpi-val">0 ms</span></div>
+      </div>
+
+      <div id="alert-strip" class="alert-strip hidden"></div>
+    </header>
+
+    <!-- God Controls & View Bar -->
+    <section class="control-bar glass">
+      <div class="ctrl-group">
+        <span class="ctrl-title">GOD CONTROLS</span>
+        <button id="btn-pause" class="m3-btn primary" data-cmd="PAUSE">Pause</button>
+        <button id="btn-resume" class="m3-btn tonal" data-cmd="RESUME">Resume</button>
+        <button class="m3-btn chip" data-speed="1">1x</button>
+        <button class="m3-btn chip" data-speed="5">5x</button>
+        <button class="m3-btn chip" data-speed="20">20x</button>
+        <button class="m3-btn tonal" data-cmd="RAIN_FOOD">Rain Food +25</button>
+        <button class="m3-btn tonal" data-season="WINTER">Winter</button>
+        <button class="m3-btn tonal" data-season="SPRING">Spring</button>
+        <button id="btn-ice-age" class="m3-btn danger" data-cmd="TRIGGER_ICE_AGE">Ice Age x10</button>
+        <button class="m3-btn tonal" data-cmd="COLLAPSE_FOLDER">Collapse L2+</button>
+        <button class="m3-btn tonal" data-cmd="SNAPSHOT_NOW">Snapshot .zip</button>
+      </div>
+      <div class="ctrl-group">
+        <label class="toggle-chip">
+          <input id="chk-heatmap" type="checkbox" checked />
+          <span>Pheromone Heatmap (_Pxx)</span>
+        </label>
+        <button id="btn-zoom-in" class="m3-btn icon">+</button>
+        <button id="btn-zoom-out" class="m3-btn icon">-</button>
+        <button id="btn-zoom-reset" class="m3-btn tonal">Reset View</button>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Universe Canvas + Microscope Inspector -->
+    <main class="workspace-grid">
+      <section class="canvas-stage glass">
+        <canvas id="universe-canvas"></canvas>
+        <div class="canvas-legend">
+          <span><i class="dot herb"></i>Herbivore</span>
+          <span><i class="dot pred"></i>Predator</span>
+          <span><i class="dot scav"></i>Scavenger</span>
+          <span><i class="dot food"></i>.food</span>
+          <span><i class="dot dung"></i>.dung</span>
+          <span><i class="dot virx"></i>.virx</span>
+          <span><i class="dot waste"></i>Inert</span>
+          <span class="hint">Wheel: Zoom (Microscope Mode) • Drag: Pan • Click Cell: Inspect</span>
+        </div>
+      </section>
+
+      <aside id="inspector-panel" class="inspector glass">
+        <div class="panel-head">
+          <h2>Microscope Inspector</h2>
+          <span id="insp-id" class="mono muted">Click any organism</span>
+        </div>
+        <div class="microscope-box">
+          <canvas id="inspector-canvas" width="200" height="170"></canvas>
+          <div id="insp-species-badge" class="species-pill muted">No specimen selected</div>
+        </div>
+        <div id="insp-body" class="insp-body">
+          <p class="empty-hint">Zoom into any L1–L5 folder planet and click a living .cell, .food, or waste entity to inspect live DNA, brain instincts, parents, and siblings.</p>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Collapsible Analytics Deck -->
+    <section id="bottom-deck" class="bottom-deck glass">
+      <div class="deck-tabs">
+        <div class="tab-buttons">
+          <button class="tab-btn active" data-tab="charts">Population &amp; Thermodynamics</button>
+          <button class="tab-btn" data-tab="lineage">Active Lineage Tree (10k Window)</button>
+          <button class="tab-btn" data-tab="fossils">Fossil Museum</button>
+        </div>
+        <button id="btn-toggle-deck" class="m3-btn chip">Collapse</button>
+      </div>
+
+      <div class="deck-content">
+        <div id="tab-charts" class="tab-pane active">
+          <canvas id="metrics-chart"></canvas>
+        </div>
+        <div id="tab-lineage" class="tab-pane">
+          <div id="lineage-container" class="cards-grid"></div>
+        </div>
+        <div id="tab-fossils" class="tab-pane">
+          <div id="fossils-container" class="cards-grid"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/morphology_renderer.js"></script>
+  <script src="/static/universe_canvas.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
