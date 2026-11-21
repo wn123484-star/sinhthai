@@ -31,7 +31,7 @@
     "inert_erosion_max_pct": 5
   },
   "physics": {
-    "base_bmr": 2,
+    "base_bmr": 1,
     "absorption_cap_pct": 70,
     "dung_decay_pct": 30,
     "reproduce_share_pct": 40,
@@ -41,24 +41,24 @@
     "virus_bmr_multiplier": 2,
     "virus_duration_ticks": 50,
     "max_cell_energy": 2000,
-    "ttl_food": 180,
-    "ttl_dung": 240,
+    "ttl_food": 120,
+    "ttl_dung": 90,
     "ttl_pher": 15,
     "ttl_virx": 400,
     "inert_durability_min": 3000,
     "inert_durability_max": 5000,
-    "default_food_energy": 120,
-    "mutation_rate_pct": 4
+    "default_food_energy": 95,
+    "mutation_rate_pct": 3
   },
   "ecology": {
     "initial_biomes": 6,
     "initial_food_per_biome": 14,
     "initial_founders_per_biome": 4,
-    "founder_energy": 320,
-    "food_spawn_interval": 5,
-    "food_spawn_per_biome": 2,
-    "virx_spawn_interval": 200,
-    "climate_cycle_ticks": 300
+    "founder_energy": 300,
+    "food_spawn_interval": 1,
+    "food_spawn_per_biome": 3,
+    "virx_spawn_interval": 250,
+    "climate_cycle_ticks": 180
   },
   "dashboard": {
     "host": "127.0.0.1",
