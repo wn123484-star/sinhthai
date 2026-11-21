@@ -86,6 +86,8 @@ def _maybe_start_dashboard(args: argparse.Namespace, settings: Settings) -> subp
         str(dash_script),
         "--db",
         str(settings.db_path),
+        "--backup-dir",
+        str(settings.backup_dir),
         "--host",
         settings.dashboard.host,
         "--port",
