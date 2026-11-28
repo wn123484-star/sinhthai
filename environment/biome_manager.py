@@ -205,6 +205,57 @@ class BiomeManager:
                 rec.wasteland = new_flag
                 cache.mark_folder_dirty(fid)
 
+    def reclaim_abandoned_caves(self, cache: WorldMemoryCache, current_tick: int) -> int:
+        """Roll stranded matter from orphan or unvisited deep caves (L3..L5) back into reachable parents (delta == 0). # [ALIFE-V3-RECLAIM]"""
+        l1_roots = [f for f in cache.folders.values() if f.parent_id is None]
+        if not l1_roots:
+            return 0
+        # 1. Heal any broken parent link so zero caves are unreachable
+        for rec in list(cache.folders.values()):
+            if rec.parent_id is not None and rec.parent_id not in cache.folders:
+                fallback = next((r for r in l1_roots if r.biome == rec.biome), l1_roots[0])
+                rec.parent_id = fallback.folder_id
+                cache.mark_folder_dirty(rec.folder_id)
+
+        # 2. Mark folders whose subtree has >= 1 living .cell
+        active_subtree: set[str] = set()
+        for eid in cache.live_cell_ids:
+            ent = cache.entities.get(eid)
+            cur = cache.folders.get(ent.folder_id) if ent is not None else None
+            hops = 0
+            while cur is not None and hops < 8:
+                active_subtree.add(cur.folder_id)
+                cur = cache.folders.get(cur.parent_id) if cur.parent_id else None
+                hops += 1
+
+        # 3. Drain stranded matter from abandoned deep caves (L3..L5) upward into reachable parents
+        reclaimed = 0
+        cap_limit = self.settings.folder_capacity - 20
+        ordered = sorted(cache.folders.values(), key=lambda f: (-f.level, f.folder_id))
+        for rec in ordered:
+            if rec.level < 3 or rec.folder_id in self.protected_folder_ids or rec.folder_id in active_subtree:
+                continue
+            if current_tick - rec.created_tick < 80 or not rec.parent_id or rec.parent_id not in cache.folders:
+                continue
+            parent = cache.folders[rec.parent_id]
+            for ent in list(cache.folder_entity_list(rec.folder_id)):
+                if ent.ext == "cell" or parent.file_count >= cap_limit:
+                    continue
+                try:
+                    self.warden.move_file(ent.rel_path, ent.filename, parent.rel_path, ent.filename, current_tick=current_tick, dst_count=parent.file_count)
+                except Exception as exc:
+                    if not isinstance(exc, Exception):
+                        raise
+                    break
+                ent.folder_id = parent.folder_id
+                ent.rel_path = parent.rel_path
+                ent.updated_tick = current_tick
+                cache.upsert_entity(ent)
+                reclaimed += 1
+        if reclaimed > 0:
+            self.prune_empty(cache)
+        return reclaimed
+
     def prune_empty(self, cache: WorldMemoryCache) -> list[str]:
         """Prune empty folders L5->L1 from both cache and Warden. # [ALIFE-T015]"""
         protected_paths = [

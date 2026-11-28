@@ -917,6 +917,7 @@ class SimulationEngine:
             self._expire_short_ttl(("food", "dung"))
             self._run_tamper_audit_5pct()
             self._run_inert_erosion()
+            self.biomes.reclaim_abandoned_caves(self.cache, self.tick)
             self.biomes.decay_and_sync_pheromones(self.cache)
             self.biomes.update_wasteland_flags(self.cache)
 

@@ -250,10 +250,11 @@
     }
 
     _layoutFoldersNonOverlapping(folders) {
+      const idSet = new Set(folders.map((f) => f.folder_id));
       const byParent = new Map();
       const l1 = [];
       for (const f of folders) {
-        if (!f.parent_id) l1.push(f);
+        if (!f.parent_id || !idSet.has(f.parent_id)) l1.push(f);
         else {
           if (!byParent.has(f.parent_id)) byParent.set(f.parent_id, []);
           byParent.get(f.parent_id).push(f);
@@ -350,8 +351,8 @@
             ty = fNode.y + Math.sin(ang) * r;
           }
           const prev = this.entityPosCache.get(eid);
-          if (!prev) {
-            this.entityPosCache.set(eid, { x: tx, y: ty, tx, ty, trail: [] });
+          if (!prev || prev.fid !== fid || ext !== "cell") {
+            this.entityPosCache.set(eid, { x: tx, y: ty, tx, ty, fid, trail: prev && prev.fid === fid ? prev.trail : [] });
           } else {
             prev.tx = tx;
             prev.ty = ty;
@@ -509,12 +510,20 @@
 
       for (let i = 0; i < entities.length; i++) {
         const [eid, ext, _fid, energy, isInert, sh] = entities[i];
+        const fNode = this.folderPos.get(_fid);
         const pos = this.entityPosCache.get(eid);
-        if (!pos) continue;
+        if (!fNode || !pos) continue;
 
         if (ext === "cell") {
           pos.x += (pos.tx - pos.x) * 0.22;
           pos.y += (pos.ty - pos.y) * 0.22;
+          const dx = pos.x - fNode.x, dy = pos.y - fNode.y;
+          const dist = Math.hypot(dx, dy);
+          const maxR = fNode.r * 0.82;
+          if (dist > maxR && dist > 0.001) {
+            pos.x = fNode.x + (dx / dist) * maxR;
+            pos.y = fNode.y + (dy / dist) * maxR;
+          }
           if (this.fxFlags.trails && this.gfxQuality !== "low") {
             const last = pos.trail[pos.trail.length - 1];
             if (!last || Math.hypot(pos.x - last[0], pos.y - last[1]) > 2.5) {
@@ -547,6 +556,8 @@
             }
           }
         } else {
+          pos.x = pos.tx;
+          pos.y = pos.ty;
           hits.push({ id: eid, ext, wx: pos.x, wy: pos.y });
           if (micro) {
             global.MorphologyV2.drawNonCellEntity(ctx, pos.x, pos.y, 4.2, ext, isInert, timeSec, eid === this.selectedEntityId);

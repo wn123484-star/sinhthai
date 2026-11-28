@@ -243,6 +243,32 @@ class Spawner:
             return 1, base_e
         return min(2, base_count + hunger_boost), min(165, base_e + energy_bonus)
 
+    def _reachable_active_folders(self, cache: WorldMemoryCache) -> tuple[list[FolderRecord], list[FolderRecord]]:
+        """Return (occupied_caves, reachable_frontier_caves) so resources never strand in dead zones. # [ALIFE-V3-SPAWN]"""
+        cap_guard = self.settings.folder_capacity - 15
+        reachable_ids: set[str] = set()
+        for fid, f in cache.folders.items():
+            cur: FolderRecord | None = f
+            hops = 0
+            while cur is not None and cur.parent_id is not None and hops < 8:
+                cur = cache.folders.get(cur.parent_id)
+                hops += 1
+            if cur is not None and cur.parent_id is None:
+                reachable_ids.add(fid)
+
+        valid = [cache.folders[fid] for fid in reachable_ids if not cache.folders[fid].wasteland and cache.folders[fid].file_count < cap_guard]
+        occupied = [
+            f for f in valid
+            if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
+        ]
+        occ_ids = {f.folder_id for f in occupied}
+        occ_parents = {f.parent_id for f in occupied if f.parent_id}
+        frontier = [
+            f for f in valid
+            if f.folder_id in occ_ids or f.level == 1 or f.parent_id in occ_ids or f.folder_id in occ_parents
+        ]
+        return occupied, (frontier or valid)
+
     def spawn_periodic(
         self,
         cache: WorldMemoryCache,
@@ -250,25 +276,20 @@ class Spawner:
         climate: ClimateModifiers,
         total_files: int,
     ) -> dict[str, int]:
-        """Dynamically replenish polymorphic .food_<SUBTYPE>, substrates, and .virx respecting hard caps. # [ALIFE-V3-SPAWN]"""
+        """Dynamically replenish polymorphic .food_<SUBTYPE>, substrates, and .virx strictly inside reachable zones. # [ALIFE-V3-SPAWN]"""
         eco = self.settings.ecology
         food_added = 0
         virx_added = 0
-        if total_files >= self.settings.max_files:
+        if total_files >= self.settings.max_files or not cache.folders:
             return {"food": 0, "virx": 0}
-        folders = list(cache.folders.values())
-        if not folders:
+        occupied, frontier = self._reachable_active_folders(cache)
+        if not frontier:
             return {"food": 0, "virx": 0}
 
         if tick > 0 and tick % max(1, eco.food_spawn_interval) == 0:
             base_count, food_energy = self._dynamic_food_plan(cache, climate)
-            available = [f for f in folders if f.file_count < self.settings.folder_capacity - 15]
-            if available and base_count > 0:
-                cell_folders = [
-                    f for f in available
-                    if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
-                ]
-                pool = cell_folders if (cell_folders and self.rng.random() < 0.85) else available
+            if base_count > 0:
+                pool = occupied if (occupied and self.rng.random() < 0.92) else frontier
                 n_live = len(cache.live_cell_ids)
                 chosen = self.rng.sample(pool, min(5 if n_live >= 45 else 4, len(pool)))
                 for folder in chosen:
@@ -282,7 +303,8 @@ class Spawner:
                             food_added += 1
 
         if tick > 0 and tick % 20 == 0 and sum(1 for eid in cache.inert_ids if eid in cache.entities) < 90:
-            sub_folder = self.rng.choice(folders)
+            sub_pool = occupied if occupied else frontier
+            sub_folder = self.rng.choice(sub_pool)
             if sub_folder.file_count < 400:
                 sub_ext = BIOME_SUBSTRATE_EXT.get(sub_folder.biome, "dfhd")
                 self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=115, subtype="BIOME")
@@ -290,20 +312,16 @@ class Spawner:
 
         if tick >= 80 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
             if total_files + food_added < self.settings.max_files:
-                target = self.rng.choice(folders)
+                target = self.rng.choice(occupied if occupied else frontier)
                 if self._spawn_single_matter(cache, target, "virx", 0, tick, is_init=False):
                     virx_added += 1
         return {"food": food_added, "virx": virx_added}
 
     def god_rain_food(self, cache: WorldMemoryCache, tick: int, count: int = 25, energy_each: int = 120) -> int:
-        folders = [f for f in cache.folders.values() if f.file_count < self.settings.folder_capacity - 10]
-        if not folders:
+        occupied, frontier = self._reachable_active_folders(cache)
+        pool = occupied if occupied else frontier
+        if not pool:
             return 0
-        occupied = [
-            f for f in folders
-            if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
-        ]
-        pool = occupied if occupied else folders
         added = 0
         total_files = len(cache.entities)
         for idx in range(max(1, count)):
