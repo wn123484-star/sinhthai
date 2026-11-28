@@ -79,8 +79,9 @@ class SimulationEngine:
         self.extinction_logged: bool = False
         self.live_tick_rate_ms: int | None = None
         self.live_mutation_rate_pct: int | None = None
+        self.governor: Any = None
         self._queue_seq: int = 0
-        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="warden-io")
+        self._executor = ThreadPoolExecutor(max_workers=12, thread_name_prefix="warden-io")
 
         # Phase 2 injectable biological plugins (upgraded seamlessly in Phase 2 tasks)
         self.instinct_hook: Callable[[SimulationEngine, EntityRecord, ClimateModifiers], list[ActionIntent]] | None = None
@@ -192,7 +193,12 @@ class SimulationEngine:
                 continue
             infected = self.tick <= ent.infected_until_tick
             v_mult = virus_mult if infected else 1
-            eff_bmr = max(1, ent.bmr * climate.bmr_multiplier * v_mult * ice_mult)
+            dna = ent.get_dna()
+            traits = dna.get("traits") or {}
+            clim_mult = climate.bmr_multiplier
+            if clim_mult > 1 and int(traits.get("cold_resist", 0)) >= 1 and climate.season == "WINTER":
+                clim_mult = 1
+            eff_bmr = max(1, ent.bmr * clim_mult * v_mult * ice_mult)
             paid = min(ent.energy, eff_bmr)
             ent.energy -= paid
             ent.updated_tick = self.tick
@@ -208,6 +214,13 @@ class SimulationEngine:
                 intents.extend(self.instinct_hook(self, ent, climate))
             else:
                 intents.extend(self._default_phase1_instincts(ent))
+
+        if self.tick > 0 and self.tick % 10 == 0:
+            for fid, eids in self.cache.folder_entities.items():
+                if len(eids) >= 3:
+                    live_here = sum(1 for x in eids if x in entities and entities[x].ext == "cell" and not entities[x].is_dead)
+                    if live_here >= 3:
+                        self.biomes.add_pheromone(self.cache, fid, 1)
         return intents
 
     def _default_phase1_instincts(self, ent: EntityRecord) -> list[ActionIntent]:
@@ -336,11 +349,22 @@ class SimulationEngine:
         dead_ids: set[str],
         io_ops: list[IOOperation],
     ) -> None:
-        """Pure integer 70-30 + efficiency_pct digestion preserving delta == 0. # [ALIFE-T011]"""
+        """Pure integer 70-30 + emergent trait & closed nutrient-cycle digestion (delta == 0). # [ALIFE-V3-LOOP]"""
         phys = self.settings.physics
-        eff_pct = int(predator.get_dna().get("efficiency_pct", 55))
+        dna = predator.get_dna()
+        traits = dna.get("traits") or {}
+        digest_list = list(dna.get("digest", [".food"]))
+        eff_pct = int(dna.get("efficiency_pct", 55))
+        if ".cell" in digest_list and len(digest_list) > 1:
+            # Enzymatic antagonism: mixing carnivore gut pH with plant/detritus digestion dilutes assimilation
+            eff_pct = max(15, eff_pct // 3)
+        elif prey.ext == "cell":
+            eff_pct = min(96, eff_pct + 12 + int(traits.get("ferocity", 0)) * 6)
+        elif prey.ext == "dung" or prey.is_inert:
+            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 8)
+
         max_e = phys.max_cell_energy
-        source_e = prey.energy if prey.ext != "cell" and not prey.is_inert else (prey.trapped_energy if prey.is_inert else prey.energy)
+        source_e = prey.trapped_energy if prey.is_inert else prey.energy
 
         if prey.ext == "cell":
             dung_e = (source_e * phys.dung_decay_pct) // 100
@@ -362,10 +386,11 @@ class SimulationEngine:
 
         max_extractable = (source_e * phys.absorption_cap_pct) // 100
         gained_raw = (max_extractable * eff_pct) // 100
+        fertilizer_e = self._maybe_mineralize_waste_to_food(predator, prey, source_e - gained_raw, io_ops)
         new_e = min(max_e, predator.energy + gained_raw)
         actual_gained = new_e - predator.energy
         overflow = gained_raw - actual_gained
-        transfer_loss = source_e - gained_raw
+        transfer_loss = source_e - gained_raw - fertilizer_e
         predator.energy = new_e
         predator.disk_dirty = True
         self.cache.mark_entity_dirty(predator.entity_id)
@@ -376,6 +401,40 @@ class SimulationEngine:
         self.cache.push_fx({"type": "EAT_LINK", "tick": self.tick, "folder_id": predator.folder_id, "src_id": predator.entity_id, "dst_ext": prey.ext})
         self.cache.remove_entity(prey.entity_id)
         io_ops.append(IOOperation(kind="DELETE", folder=prey.rel_path, filename=prey.filename))
+
+    def _maybe_mineralize_waste_to_food(
+        self,
+        consumer: EntityRecord,
+        waste: EntityRecord,
+        remainder_e: int,
+        io_ops: list[IOOperation],
+    ) -> int:
+        """Close the trophic loop: decomposers eating .dung/substrates recycle part into .food_fert (delta == 0). # [ALIFE-V3-LOOP]"""
+        if self.interaction_hook is None or (waste.ext != "dung" and not waste.is_inert):
+            return 0
+        if remainder_e < 36 or len(self.cache.entities) >= 900:
+            return 0
+        chemo = int((consumer.get_dna().get("traits") or {}).get("chemosynthesis", 0))
+        recycled_e = min(remainder_e, 24 + chemo * 10)
+        folder = self.cache.folders.get(consumer.folder_id)
+        if folder is None or folder.file_count >= self.settings.folder_capacity - 20:
+            return 0
+        fert_rec, raw = make_matter_record(
+            self.cache,
+            folder,
+            ext="food",
+            energy=recycled_e,
+            tick=self.tick,
+            physics=self.settings.physics,
+            rng=self.rng,
+            source_id=consumer.entity_id,
+            subtype="FERT",
+            pos_x=waste.pos_x,
+            pos_y=waste.pos_y,
+        )
+        self.cache.upsert_entity(fert_rec)
+        io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=fert_rec.filename, data=raw, enforce_capacity=False))
+        return recycled_e
 
     def _transform_eaten_cell_to_dung(self, prey: EntityRecord, dung_energy: int, io_ops: list[IOOperation]) -> None:
         prey.is_dead = 1
@@ -673,21 +732,33 @@ class SimulationEngine:
     # Phase 3: Batched I/O Commit + Single Transaction SQLite WAL # [ALIFE-T012]
     # ------------------------------------------------------------------
     def phase3_commit(self, io_ops: list[IOOperation], *, flush_db: bool = True) -> None:
-        """Execute batched file operations through TheWarden and commit SQLite WAL. # [ALIFE-T012]"""
-        batch_size = max(1, self.settings.batch_size)
-        for i in range(0, len(io_ops), batch_size):
-            chunk = io_ops[i : i + batch_size]
-            seen_names: set[str] = set()
-            has_conflict_or_move = False
-            for op in chunk:
-                if op.kind in ("MOVE", "DECAY_RENAME") or op.filename in seen_names:
-                    has_conflict_or_move = True
-                    break
-                seen_names.add(op.filename)
-            if len(chunk) >= 64 and not has_conflict_or_move:
-                list(self._executor.map(self._exec_single_io, chunk))
-            else:
+        """Execute batched file operations through TheWarden and commit SQLite WAL. # [ALIFE-V3-IO]"""
+        if self.warden.is_virtual:
+            for op in io_ops:
+                self._exec_single_io(op)
+        else:
+            batch_size = max(1, self.settings.batch_size)
+            for i in range(0, len(io_ops), batch_size):
+                chunk = io_ops[i : i + batch_size]
+                parallel_ops: list[IOOperation] = []
+                serial_ops: list[IOOperation] = []
+                seen_keys: set[tuple[str, str]] = set()
                 for op in chunk:
+                    k_src = (op.folder, op.filename)
+                    if op.kind in ("WRITE", "DELETE") and k_src not in seen_keys:
+                        seen_keys.add(k_src)
+                        parallel_ops.append(op)
+                    else:
+                        seen_keys.add(k_src)
+                        if op.dst_folder or op.dst_filename:
+                            seen_keys.add((op.dst_folder, op.dst_filename))
+                        serial_ops.append(op)
+                if len(parallel_ops) >= 4:
+                    list(self._executor.map(self._exec_single_io, parallel_ops))
+                else:
+                    for op in parallel_ops:
+                        self._exec_single_io(op)
+                for op in serial_ops:
                     self._exec_single_io(op)
 
         if self.tick % max(1, self.settings.cell_disk_sync_interval) == 0:
@@ -731,17 +802,21 @@ class SimulationEngine:
             )
 
     def sync_dirty_cells_to_disk(self) -> int:
-        """Flush all modified living .cell JSON+SHA-256 records to disk/VFS. # [ALIFE-T012]"""
-        flushed = 0
+        """Flush all modified living .cell JSON+SHA-256 records to disk/VFS. # [ALIFE-V3-IO]"""
         entities = self.cache.entities
+        write_jobs: list[tuple[str, str, bytes]] = []
         for eid in list(self.cache.live_cell_ids):
             ent = entities.get(eid)
             if ent is not None and ent.ext == "cell" and not ent.is_dead and ent.disk_dirty:
                 raw, _ = serialize_cell_record(ent)
-                self.warden.write_file(ent.rel_path, ent.filename, raw, current_tick=self.tick, enforce_capacity=False)
+                write_jobs.append((ent.rel_path, ent.filename, raw))
                 self.cache.mark_entity_dirty(eid)
-                flushed += 1
-        return flushed
+        if not self.warden.is_virtual and len(write_jobs) >= 4:
+            list(self._executor.map(lambda j: self.warden.write_file(j[0], j[1], j[2], current_tick=self.tick, enforce_capacity=False), write_jobs))
+        else:
+            for folder_rel, fname, raw in write_jobs:
+                self.warden.write_file(folder_rel, fname, raw, current_tick=self.tick, enforce_capacity=False)
+        return len(write_jobs)
 
     # ------------------------------------------------------------------
     # Periodic Background Tasks (1 / 100 / 500 / 1000 / 5000 ticks) # [ALIFE-T014]
@@ -934,6 +1009,8 @@ class SimulationEngine:
         self.guardian.ice_age_active = False
         if self.speciation_hook is not None and hasattr(getattr(self.speciation_hook, "__self__", None), "reset"):
             self.speciation_hook.__self__.reset()
+        if hasattr(self, "governor") and self.governor is not None:
+            self.governor.reset()
 
         seed_mode = str(payload.get("seed_mode", "random"))
         custom_dnas = list(payload.get("dnas") or [])
@@ -1036,6 +1113,13 @@ class SimulationEngine:
             "INJECT_LINEAGE": self._cmd_inject_lineage,
             "RECOVER_SNAPSHOT": self._cmd_recover_snapshot,
             "UPDATE_LIVE_SETTINGS": self._cmd_update_live_settings,
+            "TRIGGER_SELF_TEST": lambda _p: self.governor.start_self_test(self) if self.governor else None,
+            "INJECT_MUTANT_BRANCH": lambda p: self.governor.inject_random_branch(
+                self, target_role=str(p.get("role", "auto")), count=max(1, min(12, int(p.get("count", 3)))), reason="Lệnh Đấng Tạo Hóa"
+            ) if self.governor else None,
+            "REVIVE_BEST_ELITE": lambda p: self.governor.revive_best_elite(
+                self, target_role=str(p.get("role", "any")), count=max(1, min(12, int(p.get("count", 4))))
+            ) if self.governor else None,
         }
         done_ids: list[int] = []
         world_replaced = False
@@ -1145,6 +1229,10 @@ class SimulationEngine:
         tp_end = time.perf_counter()
 
         self._check_extinction_forensics()
+        if self.governor is not None:
+            self.governor.on_tick(self)
+            if self.tick <= 2 or self.tick % 5 == 0 or getattr(self.governor, "regime_changed", False):
+                self.cache.pending_meta["governor_state"] = fast_dumps(self.governor.snapshot_status()).decode("utf-8")
         p1_ms = (tp2 - tp1) * 1000.0
         p2_ms = (tp3 - tp2) * 1000.0
         p3_ms = (tp_end - tp3) * 1000.0

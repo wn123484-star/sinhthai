@@ -1,6 +1,6 @@
-# A-Life Ecosystem (`v2.0.0-alife` — Genesis & Darwin Edition) + GodEye Studio v2
+# A-Life Ecosystem (`v3.0.0-alife` — Self-Balancing & Polymorphic Coevolution Edition) + GodEye Studio v3
 
-Hệ sinh thái Nhân tạo (Artificial Life) dựa trên tệp tin & thư mục thực tế với định luật bảo toàn năng lượng số nguyên tuyệt đối (`ΔE = 0`), trọng tài Sandbox **The Warden**, SQLite WAL Lock-Free, Ngân hàng Gen bền vững, hệ thống đào hầm `L1–L5` thực tế và giao diện **GodEye Studio v2** (100% Tiếng Việt, Responsive 4 màn hình, Sáng/Tối SVG, Canvas 60 FPS).
+Hệ sinh thái Nhân tạo (Artificial Life) dựa trên tệp tin & thư mục thực tế với định luật bảo toàn năng lượng số nguyên tuyệt đối (`ΔE = 0`), trọng tài Sandbox **The Warden**, vật chất đa hình có hậu tố tiến hóa (`.food_alga`, `.food_nect`, `.food_crys`, `.food_spor`, `.food_biof`, `.food_fert`), 6 thuộc tính tiến hóa nổi sinh (`armor`, `ferocity`, `antitoxin`, `chemosynthesis`, `cold_resist`, `keen_sense`), **Bảng Phong Thần Hồi Sinh Tuyển Chọn Giống Ưu Tú**, **Bộ Tự Kiểm Thử Cân Bằng 2 Chế Độ** và giao diện **GodEye Studio v3** (100% Tiếng Việt, Responsive 4 màn hình, Sáng/Tối SVG, Canvas 60 FPS).
 
 ---
 
@@ -49,24 +49,24 @@ Bấm `Ctrl+C` để **Graceful Shutdown**: Engine hoàn tất Pha 3 hiện tạ
 
 ---
 
-## 3. Bộ Kiểm Định Khoa Học & Unit Tests (`v1 + v2`)
+## 3. Bộ Kiểm Định Khoa Học & Unit Tests (`v1 + v2 + v3`)
 
 ```powershell
 # Biên dịch kiểm tra cú pháp
 python -m compileall -q .
 
-# Unit Tests toàn dự án v1 + v2 (27/27 test)
+# Unit Tests toàn dự án v1 + v2 + v3 (30/30 test)
 python -m unittest discover -s tests -v
 
 # Kiểm toán tĩnh AST, số nguyên năng lượng & Lock-Free Observer
 python tools/audit_alife_core.py --strict
 
-# Lab Chẩn đoán 3 lỗi v1 -> v2 (Ghost IDs, DIG, Tuyệt chủng)
-python tools/lab_v2_diagnose.py
-
-# Lab 4a: GodEye v2 Benchmark (<15ms/15k dòng, 36/36 hang) & Static UI Audit
+# Lab 4a: GodEye v3 Benchmark (<5ms/15k dòng, 36/36 hang) & Static UI Audit
 python tools/audit_godeye.py --strict
 
 # Lab Soak v2: 3.000 ticks sống bền + L5 đào hang + GeneBank + Reset + Inject + Recovery
 python tools/lab_v2_soak.py --strict
+
+# Lab v3 Homeostasis: 3.200 ticks đa bậc dinh dưỡng, Tự Kiểm Thử 0-can-thiệp, Sốc Biến Động Căng & Hồi Sinh Ưu Tú
+python tools/lab_v3_homeostasis.py --ticks 3200 --seed 2026 --strict
 ```

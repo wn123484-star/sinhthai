@@ -30,6 +30,11 @@ def dna_to_morphology(dna: dict[str, Any], species_hash: str = "", energy: int =
     eff_pct = max(10, min(80, int(dna.get("efficiency_pct", 50))))
     digest = list(dna.get("digest", [".food"]))
     toxic = str(dna.get("toxic_hash", ""))
+    traits = dna.get("traits") if isinstance(dna.get("traits"), dict) else {}
+    armor = int(traits.get("armor", 0))
+    ferocity = int(traits.get("ferocity", 0))
+    antitoxin = int(traits.get("antitoxin", 0))
+    chemo = int(traits.get("chemosynthesis", 0))
 
     hue = _species_hue(species_hash, dna)
     mouth_type, mouth_color = _classify_mouth(digest)
@@ -60,10 +65,13 @@ def dna_to_morphology(dna: dict[str, Any], species_hash: str = "", energy: int =
         "limb_length": 6 + max_ap * 3,
         "mouth_type": mouth_type,
         "mouth_color": mouth_color,
-        "shell_thickness": round(1.2 + (eff_pct / 25.0), 2),
-        "core_brightness": round(0.25 + (eff_pct / 110.0), 2),
+        "shell_thickness": round(1.2 + (eff_pct / 25.0) + armor * 0.9, 2),
+        "core_brightness": round(min(0.98, 0.25 + (eff_pct / 110.0) + chemo * 0.08), 2),
         "spike_count": spike_count,
         "warning_spots": bool(toxic),
+        "armor_rings": armor,
+        "ferocity_level": ferocity,
+        "antitoxin_halo": antitoxin >= 1,
         "pulse_scale": pulse_scale,
     }
 
@@ -102,7 +110,11 @@ def render_morphology_svg(dna: dict[str, Any], species_hash: str = "", size: int
         ty = cy + math.sin(ang) * (ry + 9)
         parts.append(f'<polygon points="{bx1:.1f},{by1:.1f} {tx:.1f},{ty:.1f} {bx2:.1f},{by2:.1f}" fill="#ffcf33"/>')
 
-    # Main cell membrane + bright core
+    # Main cell membrane + emergent armor ring + antitoxin halo + bright core
+    if m.get("antitoxin_halo"):
+        parts.append(f'<circle cx="{cx}" cy="{cy}" r="{max(rx, ry) + 6:.1f}" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,2"/>')
+    if int(m.get("armor_rings", 0)) > 0:
+        parts.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx + 3.2:.1f}" ry="{ry + 3.2:.1f}" fill="none" stroke="#cbd5e1" stroke-width="{1.2 + int(m["armor_rings"]) * 0.6:.1f}"/>')
     parts.append(
         f'<ellipse cx="{cx}" cy="{cy}" rx="{rx:.1f}" ry="{ry:.1f}" '
         f'fill="{m["primary_color"]}" fill-opacity="0.86" '

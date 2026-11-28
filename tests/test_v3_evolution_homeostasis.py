@@ -1,0 +1,202 @@
+"""Unit Tests for v3.0 Polymorphic Matter Subtypes, Traits, Fitness Revival & Self-Test Governor. # [ALIFE-V3-TESTS]"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from core.config import load_settings
+from core.engine import SimulationEngine
+from core.homeostasis import REGIME_CRISIS, REGIME_SELF_TEST
+from core.state_db import enqueue_god_command
+from core.validator import extract_validated_extension
+from entities.base_matter import make_matter_record
+from entities.creature import classify_guild, compute_species_hash, create_cell_record, derive_evo_tag
+from entities.genetics import crossover_dna, mutate_dna
+from entities.interaction import handle_eat_interaction
+from entities.speciation import SpeciationTracker, compute_species_fitness
+from main import _attach_phase2_plugins
+from visualizer.queries import GodEyeQueries
+from visualizer.server import create_godeye_app
+
+
+class V3EvolutionHomeostasisTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="alife_v3_"))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_v3_polymorphic_subtypes_and_closed_recycling_loop(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws1",
+            backup_override=self.tmp / "bk1",
+        )
+        eng = SimulationEngine(settings, seed=301)
+        eng.interaction_hook = handle_eat_interaction
+        folder = next(iter(eng.cache.folders.values()))
+
+        # Food subtype preserves strict ^[a-z]{4}$ extension + subtype tag in filename & payload
+        food_rec, _ = make_matter_record(eng.cache, folder, ext="food", energy=120, tick=1, physics=settings.physics, rng=eng.rng, subtype="ALGA")
+        self.assertEqual(extract_validated_extension(food_rec.filename), "food")
+        self.assertIn("_ALGA.food", food_rec.filename)
+        self.assertEqual(food_rec.subtype, "ALGA")
+
+        # Decomposer eating .dung with trapped remainder mineralizes .food_fert back to the soil (delta == 0)
+        eng.cache.entities.clear()
+        eng.cache.folder_entities[folder.folder_id] = set()
+        eng.ledger = eng.ledger.__class__()
+        eng.spawner.ledger = eng.ledger
+
+        scav_dna = {
+            "vision": 1,
+            "max_ap": 2,
+            "digest": [".dung"],
+            "efficiency_pct": 50,
+            "brain": ["EAT"],
+            "toxic_hash": "",
+            "traits": {"chemosynthesis": 2},
+        }
+        scav, _ = create_cell_record(eng.cache, folder, dna=scav_dna, energy=150, tick=1, physics=settings.physics, rng=eng.rng)
+        self.assertIn("SCAV_CHM", scav.filename)
+        dung, _ = make_matter_record(eng.cache, folder, ext="dung", energy=160, tick=1, physics=settings.physics, rng=eng.rng)
+        eng.cache.upsert_entity(scav)
+        eng.cache.upsert_entity(dung)
+        eng.ledger.record_init(scav.energy + dung.energy)
+
+        from core.engine import ActionIntent
+        eng.phase2_resolve([ActionIntent(op="EAT", src_id=scav.entity_id, dst_id=dung.entity_id, ap_step=1, src_max_ap=2)])
+        fert_foods = [e for e in eng.cache.entities.values() if e.ext == "food" and e.subtype == "FERT"]
+        self.assertEqual(len(fert_foods), 1)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.close()
+
+    def test_v3_emergent_traits_armor_antitoxin_kin_and_no_dead_end_mutations(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws2",
+            backup_override=self.tmp / "bk2",
+        )
+        eng = SimulationEngine(settings, seed=302)
+        _attach_phase2_plugins(eng)
+        folder = next(iter(eng.cache.folders.values()))
+
+        # Crossover & substrate-catalyzed mutations evolve emergent traits cleanly
+        d1 = {"vision": 2, "max_ap": 3, "digest": [".cell"], "efficiency_pct": 75, "brain": ["EAT", "REPRODUCE"], "toxic_hash": "", "traits": {"ferocity": 2}}
+        d2 = {"vision": 1, "max_ap": 2, "digest": [".food"], "efficiency_pct": 70, "brain": ["EAT", "DIG", "REPRODUCE"], "toxic_hash": "TOX_A", "traits": {"armor": 2}}
+        traits_evolved = set()
+        digest_targets = set()
+        for _ in range(400):
+            c = crossover_dna(d1, d2, eng.rng)
+            m, _ = mutate_dna(c, eng.rng, rate_pct=8, available_exts=("alga", "crys", "dfhd"), diet_catalyst="CELL", folder_biome="HANG")
+            for k in m.get("traits", {}):
+                traits_evolved.add(k)
+            for d in m["digest"]:
+                digest_targets.add(d)
+        self.assertTrue({"ferocity", "armor", "antitoxin"}.issubset(traits_evolved))
+        self.assertTrue(digest_targets.issubset({".cell", ".food", ".dung", ".alga", ".crys", ".dfhd", ".toxn", ".bone", ".nect", ".spor"}))
+
+        # Predators with antitoxin >= 2 survive toxic prey, and kin aren't cannibalized
+        eng.cache.entities.clear()
+        eng.cache.folder_entities[folder.folder_id] = set()
+        eng.ledger = eng.ledger.__class__()
+        pred_dna = {"vision": 2, "max_ap": 2, "digest": [".cell"], "efficiency_pct": 75, "brain": ["EAT"], "toxic_hash": "", "traits": {"ferocity": 2, "antitoxin": 2}}
+        prey_dna = {"vision": 1, "max_ap": 1, "digest": [".food"], "efficiency_pct": 50, "brain": ["EAT"], "toxic_hash": "TOX_Z", "traits": {"armor": 1}}
+        pred, _ = create_cell_record(eng.cache, folder, dna=pred_dna, energy=200, tick=1, physics=settings.physics, rng=eng.rng, queue_index=1)
+        kin, _ = create_cell_record(eng.cache, folder, dna=pred_dna, energy=150, tick=1, physics=settings.physics, rng=eng.rng, queue_index=2)
+        prey, _ = create_cell_record(eng.cache, folder, dna=prey_dna, energy=140, tick=1, physics=settings.physics, rng=eng.rng, queue_index=3)
+        for rec in (pred, kin, prey):
+            eng.cache.upsert_entity(rec)
+            eng.ledger.record_init(rec.energy)
+
+        from core.engine import ActionIntent
+        eng.phase2_resolve([
+            ActionIntent(op="EAT", src_id=pred.entity_id, dst_id=kin.entity_id, ap_step=1, src_max_ap=2),
+            ActionIntent(op="EAT", src_id=pred.entity_id, dst_id=prey.entity_id, ap_step=2, src_max_ap=2),
+        ])
+        self.assertIn(kin.entity_id, eng.cache.entities)      # Kin protected by species_hash
+        self.assertNotIn(prey.entity_id, eng.cache.entities)  # Antitoxin + ferocity hunted toxic prey!
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.close()
+
+    def test_v3_elite_fitness_revival_and_self_test_crisis_recovery(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws3",
+            backup_override=self.tmp / "bk3",
+        )
+        eng = SimulationEngine(settings, seed=303)
+        _attach_phase2_plugins(eng)
+        eng.run_ticks(60)
+
+        # Archive an elite predator species into elite_hall, then wipe live predators -> governor revives it selectively!
+        elite_dna = {
+            "vision": 2,
+            "max_ap": 3,
+            "digest": [".cell"],
+            "efficiency_pct": 78,
+            "brain": ["EAT", "EAT", "RANDOM_WALK", "REPRODUCE"],
+            "toxic_hash": "",
+            "traits": {"ferocity": 3, "antitoxin": 2, "keen_sense": 1},
+        }
+        sh = compute_species_hash(elite_dna)
+        import json
+        fit = compute_species_fitness({"first_tick": 1, "last_seen_tick": 250, "generation_streak": 6, "peak_population": 18, "is_confirmed": 1}, elite_dna, 250)
+        self.assertGreater(fit, 250)
+        eng.cache.pending_elites.append({
+            "species_hash": sh,
+            "species_name": "Nova-Elite-Apex",
+            "diet_role": "predator",
+            "evo_tag": derive_evo_tag(elite_dna),
+            "fitness_score": fit,
+            "generation_streak": 6,
+            "peak_population": 18,
+            "lifespan_ticks": 249,
+            "extinct_tick": 60,
+            "revival_count": 0,
+            "last_revived_tick": -1000,
+            "sample_dna_json": json.dumps(elite_dna),
+            "svg_markup": "<svg></svg>",
+        })
+        eng.db.flush_cache(eng.cache)
+
+        # Wipe predators to trigger Selective Elite Revival via command / crisis governor
+        for eid in list(eng.cache.live_cell_ids):
+            ent = eng.cache.entities[eid]
+            if classify_guild(ent.get_dna()) == "predator":
+                eng.ledger.record_decay_evap(ent.energy)
+                eng.cache.remove_entity(eid)
+        enqueue_god_command(settings.db_path, "REVIVE_BEST_ELITE", {"role": "predator", "count": 4})
+        enqueue_god_command(settings.db_path, "INJECT_MUTANT_BRANCH", {"role": "waste_eater", "count": 3})
+        enqueue_god_command(settings.db_path, "TRIGGER_SELF_TEST", {})
+        eng.step()
+
+        preds_after = [e for e in eng.cache.entities.values() if e.ext == "cell" and e.species_hash == sh]
+        self.assertGreaterEqual(len(preds_after), 4)
+        self.assertEqual(eng.governor.regime, REGIME_SELF_TEST)
+        self.assertGreaterEqual(eng.governor.elites_revived_total, 1)
+        self.assertGreaterEqual(eng.governor.branches_injected_total, 1)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        # Check REST endpoints expose elites, subtypes, and governor state cleanly
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir)
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/elites").status_code, 200)
+        an = client.get("/api/analytics").json()
+        self.assertIn("governor", an)
+        self.assertIn("matter_subtypes", an)
+        self.assertIn("emergent_traits", an)
+        app.state.queries.close()
+        eng.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

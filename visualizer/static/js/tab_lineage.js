@@ -7,6 +7,7 @@
       this.treeCanvas = document.getElementById("lineage-canvas");
       this.speciesData = [];
       this.fossilsData = [];
+      this.elitesData = [];
       this.compareList = [];
       this.selectedGeneIds = new Set();
       this.scale = 1.0;
@@ -69,6 +70,18 @@
         });
       }
 
+      const reviveTop = document.getElementById("btn-revive-top-elite");
+      if (reviveTop) {
+        reviveTop.onclick = async () => {
+          try {
+            await global.GodEyeApi.sendCommand("REVIVE_BEST_ELITE", { role: "any", count: 4 });
+            global.GodEyeApi.showToast("Đã gửi lệnh Hồi sinh giống ưu tú điểm cao nhất!");
+          } catch (err) {
+            global.GodEyeApi.showToast(err.message, true);
+          }
+        };
+      }
+
       const impBtn = document.getElementById("btn-gb-import");
       const impFile = document.getElementById("file-gb-import");
       if (impBtn && impFile) {
@@ -98,10 +111,12 @@
         ]);
         this.speciesData = tree.species || [];
         this.fossilsData = tree.fossils || [];
+        this.elitesData = tree.elites || [];
         this._drawTreeCanvas();
         this.renderSpeciesList();
         this.renderCompare();
         this._renderGeneBank(gb.items || []);
+        this._renderElites();
         this._renderFossils();
       } catch (err) {
         global.GodEyeApi.showToast(`Lỗi tải phả hệ: ${err.message}`, true);
@@ -190,8 +205,8 @@
           <div class="sp-head">
             <div style="width:48px;height:48px;flex-shrink:0">${sp.svg || ""}</div>
             <div>
-              <strong>${sp.name}</strong>
-              <div class="muted">${roleVi} • Dân số: <b>${sp.population}</b> (Đỉnh ${sp.peak_population})</div>
+              <strong>${sp.name}</strong> <span class="op-chip">${sp.evo_tag || "BASE"}</span>
+              <div class="muted">${roleVi} • Dân số: <b>${sp.population}</b> (Đỉnh ${sp.peak_population}) • Điểm <b>${sp.fitness_score ?? 0}</b></div>
               <div class="muted">Tick ${sp.first_tick} → ${sp.last_seen_tick}</div>
             </div>
           </div>
@@ -296,6 +311,27 @@
         };
         list.appendChild(row);
       }
+    }
+
+    _renderElites() {
+      const grid = document.getElementById("elites-grid");
+      if (!grid) return;
+      if (!this.elitesData.length) {
+        grid.innerHTML = `<p class="muted">Chưa có giống ưu tú hóa thạch nào được xếp hạng — hệ thống tự ghi nhận khi loài có điểm ưu tú cao tuyệt chủng.</p>`;
+        return;
+      }
+      grid.innerHTML = this.elitesData.slice(0, 24).map((el, i) => `
+        <div class="fossil-card">
+          <div class="sp-head">
+            <div style="width:46px;height:46px">${el.svg_markup || ""}</div>
+            <div>
+              <strong>#${i + 1} ${el.species_name}</strong> <span class="op-chip">${el.evo_tag || ""}</span>
+              <div class="muted">Điểm ưu tú: <b>${el.fitness_score}</b> • Vai trò: ${global.GodEyeApi.ROLE_VI[el.diet_role] || el.diet_role}</div>
+              <div class="muted">Sống ${el.lifespan_ticks} ticks • Đỉnh ${el.peak_population} • Đã hồi sinh: ${el.revival_count} lần</div>
+            </div>
+          </div>
+        </div>
+      `).join("");
     }
 
     _renderFossils() {

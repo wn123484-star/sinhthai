@@ -29,6 +29,14 @@
     if (eEl) eEl.textContent = `${Number(m.total_energy ?? 0).toLocaleString("vi-VN")} (ΔE=0)`;
     if (eBadge) eBadge.classList.toggle("energy-err", false);
 
+    const g = frame.governor || {};
+    const govReg = document.getElementById("kpi-gov-regime");
+    const govSub = document.getElementById("kpi-gov-sub");
+    if (govReg && g.regime_vi) govReg.textContent = g.regime_vi;
+    if (govSub && g.regime) {
+      govSub.textContent = `Đạt: ${g.passed_self_tests ?? 0} • Hồi sinh: ${g.elites_revived_total ?? 0}`;
+    }
+
     // Alerts stack
     const alertBar = document.getElementById("alert-bar");
     if (alertBar) {

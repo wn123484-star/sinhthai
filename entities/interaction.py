@@ -28,12 +28,41 @@ def apply_virx_exposure(engine: SimulationEngine, tick: int) -> int:
     return infected_count
 
 
+def _resolve_armor_bruise(
+    engine: SimulationEngine,
+    predator: EntityRecord,
+    prey: EntityRecord,
+) -> None:
+    """Armored prey survives weaker predator jaws, losing 25% energy cleanly (delta == 0). # [ALIFE-V3-INTERACTION]"""
+    phys = engine.settings.physics
+    bruise = max(8, prey.energy // 4)
+    bruise = min(prey.energy - 4, bruise)
+    if bruise <= 0:
+        return
+    prey.energy -= bruise
+    prey.disk_dirty = True
+    engine.cache.mark_entity_dirty(prey.entity_id)
+
+    gained_raw = (bruise * phys.absorption_cap_pct) // 100
+    new_e = min(phys.max_cell_energy, predator.energy + gained_raw)
+    actual_gained = new_e - predator.energy
+    overflow = gained_raw - actual_gained
+    loss = bruise - gained_raw
+    predator.energy = new_e
+    predator.disk_dirty = True
+    predator.last_diet_tag = "CELL"
+    engine.cache.mark_entity_dirty(predator.entity_id)
+    engine.ledger.record_digest_loss(loss)
+    engine.ledger.record_overflow_loss(overflow)
+    engine.cache.push_fx({"type": "ARMOR_DEFLECT", "tick": engine.tick, "folder_id": predator.folder_id, "src_id": predator.entity_id, "dst_id": prey.entity_id})
+
+
 def handle_eat_interaction(
     engine: SimulationEngine,
     intent: ActionIntent,
     io_ops: list[IOOperation],
 ) -> bool:
-    """Resolve EAT: digest compatibility, toxic_hash poisoning, 70-30 + efficiency_pct. # [ALIFE-T022]"""
+    """Resolve EAT: kin recognition, antitoxin vs toxic_hash, armor vs ferocity, 70-30 cycle. # [ALIFE-V3-INTERACTION]"""
     if not intent.dst_id:
         return True
     src = engine.cache.entities.get(intent.src_id)
@@ -42,8 +71,26 @@ def handle_eat_interaction(
         return True
     if src.folder_id != dst.folder_id:
         return True
+    if dst.ext == "cell":
+        if dst.parent_m == src.entity_id or src.parent_m == dst.entity_id:
+            return True
+        if dst.species_hash and dst.species_hash == src.species_hash:
+            # Allow apex predator territorial self-thinning only when crowded (>=4 same-species, 0 non-kin prey)
+            f_eids = engine.cache.folder_entities.get(src.folder_id, ())
+            same_c = 0
+            other_c = 0
+            for eid in f_eids:
+                cand = engine.cache.entities.get(eid)
+                if cand is not None and not cand.is_dead and cand.ext == "cell":
+                    if cand.species_hash == src.species_hash:
+                        same_c += 1
+                    else:
+                        other_c += 1
+            if not (same_c >= 3 and other_c == 0):
+                return True
 
-    digest = set(src.get_dna().get("digest", [".food"]))
+    src_dna = src.get_dna()
+    digest = set(src_dna.get("digest", [".food"]))
     if f".{dst.ext}" not in digest:
         return True
 
@@ -57,13 +104,18 @@ def handle_eat_interaction(
             io_ops.append(IOOperation(kind="DELETE", folder=dst.rel_path, filename=dst.filename))
         return True
 
-    # Toxicity DNA Defense: eating toxic prey fails and poisons the predator
+    src_traits = src_dna.get("traits") or {}
     if dst.ext == "cell":
-        toxic_hash = str(dst.get_dna().get("toxic_hash", ""))
-        if toxic_hash:
-            penalty = min(src.energy, engine.settings.physics.toxic_poison_penalty)
+        dst_dna = dst.get_dna()
+        toxic_hash = str(dst_dna.get("toxic_hash", ""))
+        antitoxin = int(src_traits.get("antitoxin", 0))
+        if toxic_hash and antitoxin < 2:
+            raw_pen = engine.settings.physics.toxic_poison_penalty
+            eff_pen = raw_pen // 2 if antitoxin == 1 else raw_pen
+            penalty = min(src.energy, eff_pen)
             src.energy -= penalty
             src.disk_dirty = True
+            src.last_diet_tag = "TOX"
             engine.ledger.record_poison(penalty)
             engine.cache.mark_entity_dirty(src.entity_id)
             engine.cache.push_fx({"type": "TOXIC_HIT", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
@@ -72,6 +124,13 @@ def handle_eat_interaction(
                 engine._convert_cell_to_dung(src.entity_id, dead_ids, io_ops, evap_kind="decay")
             return True
 
+        prey_armor = int((dst_dna.get("traits") or {}).get("armor", 0))
+        pred_ferocity = int(src_traits.get("ferocity", 0))
+        if prey_armor > pred_ferocity and dst.energy > 28:
+            _resolve_armor_bruise(engine, src, dst)
+            return True
+
+    src.last_diet_tag = dst.subtype or dst.ext.upper()
     dead_ids_local: set[str] = set()
     engine._apply_digestion_math(src, dst, dead_ids_local, io_ops)
     return True

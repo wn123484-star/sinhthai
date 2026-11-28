@@ -65,6 +65,12 @@ def _attach_phase2_plugins(engine: SimulationEngine) -> object | None:
     except ImportError:
         pass
     try:
+        from core.homeostasis import HomeostasisGovernor
+        if engine.settings.ecology.governor_enabled:
+            engine.governor = HomeostasisGovernor()
+    except ImportError:
+        pass
+    try:
         from core.snapshot_mgr import SnapshotManager
         snap_mgr = SnapshotManager(engine.settings)
         snap_mgr.cleanup_stale_temps()

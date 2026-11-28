@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>A-Life GodEye Studio v2.0 — Quan Trắc Tiến Hóa Sinh Học</title>
+  <title>A-Life GodEye Studio v3.0 — Tiến Hóa Tự Điều Chỉnh</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
       <div class="brand-cluster">
         <div class="brand-orb" aria-hidden="true">🧬</div>
         <div>
-          <h1 class="brand-title">A-Life GodEye <span class="ver-pill">v2.0</span></h1>
+          <h1 class="brand-title">A-Life GodEye <span class="ver-pill">v3.0</span></h1>
           <div class="ws-line">
             <span id="ws-dot" class="dot offline"></span>
             <span id="ws-status">Đang kết nối...</span>
@@ -42,6 +42,11 @@
         <div class="kpi-pill energy-ok" id="kpi-energy-badge" title="Định luật Bảo toàn Năng lượng số nguyên tuyệt đối (ΔE = 0)">
           <span class="k">BẢO TOÀN ΔE</span>
           <strong id="kpi-energy">0</strong>
+        </div>
+        <div class="kpi-pill" id="kpi-gov-badge" title="Bộ Tự Cân Bằng & Tự Kiểm Thử Tự Duy Trì">
+          <span class="k">TỰ CÂN BẰNG</span>
+          <strong id="kpi-gov-regime">🔬 Tự Kiểm Thử</strong>
+          <small id="kpi-gov-sub" class="sub">Đạt: 0 • Hồi sinh: 0</small>
         </div>
       </div>
 
@@ -182,6 +187,14 @@
             </div>
 
             <div class="glass-card span-2">
+              <div class="card-head">
+                <h2>🏆 Bảng Phong Thần Giống Ưu Tú Tuyệt Chủng &amp; Hồi Sinh Tuyển Chọn</h2>
+                <button id="btn-revive-top-elite" class="btn-ctl primary">🏆 Hồi sinh giống ưu tú nhất</button>
+              </div>
+              <div id="elites-grid" class="fossil-grid"></div>
+            </div>
+
+            <div class="glass-card span-2">
               <div class="card-head"><h2>🦴 Bảo Tàng Hóa Thạch Tiến Hóa</h2></div>
               <div id="fossils-grid" class="fossil-grid"></div>
             </div>
@@ -211,6 +224,17 @@
             <div class="glass-card"><h3>🧬 Độ Phức Tạp DNA &amp; Tỷ Lệ Gen Đào Hang (DIG)</h3><canvas id="chart-dna" class="viz-canvas"></canvas></div>
             <div class="glass-card"><h3>♻️ Chất Thải, Rác Trơ &amp; Vùng Đất Chết</h3><canvas id="chart-waste" class="viz-canvas"></canvas></div>
             <div class="glass-card"><h3>🧠 Top 5 Chuỗi Bản Năng Brain Thống Trị</h3><div id="top-brains-list" class="brains-list"></div></div>
+            <div class="glass-card span-2">
+              <div class="card-head">
+                <h3>🔬 Tự Kiểm Thử Cân Bằng, Đa Dạng .food_&lt;hậu tố&gt; &amp; Thuộc Tính Mới</h3>
+                <span id="gov-verdict-pill" class="pill-ok">🔬 Đang Tự Kiểm Thử</span>
+              </div>
+              <div id="gov-detail-kpis" class="tele-kpis"></div>
+              <div class="kv-grid">
+                <div class="kv-item"><span>Phân bổ .food_&lt;hậu tố&gt; &amp; Cơ chất</span><div id="subtypes-chips" class="chip-row"></div></div>
+                <div class="kv-item"><span>Thuộc tính tiến hóa mới (Traits)</span><div id="traits-chips" class="chip-row"></div></div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -282,6 +306,9 @@
               <h3>🌦️ Điều Khiển Khí Hậu, Thiên Tai &amp; Tham Số Sống</h3>
               <div class="btn-grid">
                 <button id="btn-adm-food" class="btn-ctl accent">🌧️ Mưa thức ăn (+40)</button>
+                <button id="btn-adm-selftest" class="btn-ctl primary">🔬 Bắt đầu Tự Kiểm Thử</button>
+                <button id="btn-adm-mutant" class="btn-ctl accent">🧬 Thả Nhánh Ngẫu Nhiên</button>
+                <button id="btn-adm-revive" class="btn-ctl primary">🏆 Hồi Sinh Giống Ưu Tú</button>
                 <button id="btn-adm-winter" class="btn-ctl">❄️ Ép Mùa Đông</button>
                 <button id="btn-adm-spring" class="btn-ctl">🌱 Ép Mùa Xuân</button>
                 <button id="btn-adm-drought" class="btn-ctl warn">🔥 Ép Hạn Hán</button>
@@ -311,6 +338,10 @@
                   <option value="">Tất cả sự kiện</option>
                   <option value="DIG">Đào hang</option>
                   <option value="SPECIES">Loài mới</option>
+                  <option value="SELF_TEST">Tự kiểm thử cân bằng</option>
+                  <option value="ELITE_REVIVAL">Hồi sinh giống ưu tú</option>
+                  <option value="MUTANT_BRANCH">Thả nhánh tiến hóa</option>
+                  <option value="HOMEOSTASIS">Điều tiết dinh dưỡng</option>
                   <option value="FOSSIL">Hóa thạch</option>
                   <option value="EXTINCTION">Tuyệt chủng</option>
                   <option value="RESET">Reset / Tái sinh</option>

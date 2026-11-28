@@ -1,4 +1,4 @@
-"""Mother Nature spawner: Genesis Adam & Eve founders plus .food/.virx drops. # [ALIFE-T016]"""
+"""Mother Nature spawner: multi-guild founders, polymorphic .food_<SUBTYPE> & dynamic carry. # [ALIFE-V3-SPAWN]"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Any
 from core.config import Settings
 from core.energy_ledger import EnergyLedger
 from core.state_db import FolderRecord, WorldMemoryCache
+from core.validator import BIOME_FOOD_SUBTYPE, BIOME_SUBSTRATE_EXT
 from core.warden import CapacityDeniedError, TheWarden
 from entities.base_matter import make_matter_record
 from entities.creature import create_cell_record
@@ -16,53 +17,65 @@ from environment.climate import ClimateModifiers
 
 
 STARTER_GENOMES: list[dict[str, Any]] = [
+    # 1. Herbivore-Dig pioneer (grazes .food, opens deep caves)
     {
         "vision": 1,
         "max_ap": 2,
         "digest": [".food"],
         "efficiency_pct": 72,
-        "brain": ["EAT", "EAT", "MOVE_DOWN", "EAT", "RANDOM_WALK", "REPRODUCE"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 1,
-        "max_ap": 2,
-        "digest": [".food"],
-        "efficiency_pct": 70,
         "brain": ["EAT", "EAT", "DIG", "MOVE_DOWN", "EAT", "REPRODUCE"],
         "toxic_hash": "",
+        "traits": {"keen_sense": 1},
     },
+    # 2. Armored Herbivore (resists weak predation, grazes .food)
     {
         "vision": 1,
         "max_ap": 2,
-        "digest": [".dung", ".food"],
+        "digest": [".food"],
         "efficiency_pct": 70,
-        "brain": ["EAT", "EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 1,
-        "max_ap": 2,
-        "digest": [".food"],
-        "efficiency_pct": 72,
-        "brain": ["EAT", "DIG", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 1,
-        "max_ap": 2,
-        "digest": [".food"],
-        "efficiency_pct": 75,
-        "brain": ["EAT", "EMIT_PHEROMONE", "EAT", "FOLLOW_PHEROMONE", "EAT", "REPRODUCE"],
-        "toxic_hash": "",
-    },
-    {
-        "vision": 0,
-        "max_ap": 1,
-        "digest": [".food"],
-        "efficiency_pct": 68,
         "brain": ["EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
         "toxic_hash": "",
+        "traits": {"armor": 1},
+    },
+    # 3. Apex Predator (hunts .cell strictly, balanced efficiency=66, follows _Pxx prey trails)
+    {
+        "vision": 2,
+        "max_ap": 2,
+        "digest": [".cell"],
+        "efficiency_pct": 66,
+        "brain": ["EAT", "FOLLOW_PHEROMONE", "EAT", "RANDOM_WALK", "REPRODUCE"],
+        "toxic_hash": "",
+        "traits": {"ferocity": 2, "antitoxin": 2, "keen_sense": 1},
+    },
+    # 4. Decomposer / Scavenger (digests .dung + .bone + .dfhd, recycles nutrients back to .food_fert!)
+    {
+        "vision": 1,
+        "max_ap": 2,
+        "digest": [".dung", ".bone", ".dfhd"],
+        "efficiency_pct": 74,
+        "brain": ["EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
+        "toxic_hash": "",
+        "traits": {"chemosynthesis": 2},
+    },
+    # 5. Toxic Pheromone Herbivore (defends with toxic_hash + cold_resist, emits colony trails)
+    {
+        "vision": 1,
+        "max_ap": 2,
+        "digest": [".food"],
+        "efficiency_pct": 74,
+        "brain": ["EAT", "EMIT_PHEROMONE", "EAT", "FOLLOW_PHEROMONE", "EAT", "REPRODUCE"],
+        "toxic_hash": "TOX_A101",
+        "traits": {"cold_resist": 1},
+    },
+    # 6. Substrate Purifier / Pioneer (eats mineral & organic waste substrates: .alga/.crys/.nect/.spor/.dfhd)
+    {
+        "vision": 1,
+        "max_ap": 2,
+        "digest": [".dfhd", ".alga", ".nect", ".crys", ".spor"],
+        "efficiency_pct": 72,
+        "brain": ["EAT", "EAT", "DIG", "RANDOM_WALK", "REPRODUCE"],
+        "toxic_hash": "",
+        "traits": {"chemosynthesis": 1, "cold_resist": 1},
     },
 ]
 
@@ -112,9 +125,14 @@ class Spawner:
         q_idx = 0
         for f_order, folder in enumerate(created_folders):
             food_n = eco.initial_food_per_biome if folder.level == 1 else max(8, eco.initial_food_per_biome // 2)
-            for _ in range(food_n):
-                if self._spawn_single_matter(cache, folder, "food", self.settings.physics.default_food_energy, tick, is_init=True):
+            sub_tag = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
+            for idx_f in range(food_n):
+                s_tag = "BIOF" if idx_f % 6 == 5 else sub_tag
+                if self._spawn_single_matter(cache, folder, "food", self.settings.physics.default_food_energy, tick, is_init=True, subtype=s_tag):
                     food_spawned += 1
+            sub_ext = BIOME_SUBSTRATE_EXT.get(folder.biome, "dfhd")
+            self._spawn_single_matter(cache, folder, sub_ext, 0, tick, is_init=True, trapped_energy=115, subtype="BIOME")
+            self._spawn_single_matter(cache, folder, "dung", 120, tick, is_init=True, subtype="CARR")
             founders_here = per_folder + (1 if f_order < extra else 0)
             for f_idx in range(founders_here):
                 dna = dict(genomes[(f_idx + q_idx) % len(genomes)])
@@ -191,6 +209,40 @@ class Spawner:
                 spawned += 1
         return spawned
 
+    def _dynamic_food_plan(
+        self,
+        cache: WorldMemoryCache,
+        climate: ClimateModifiers,
+    ) -> tuple[int, int]:
+        """Compute adaptive food packet count/cave and energy density from live biomass & starvation pressure. # [ALIFE-V3-SPAWN]"""
+        eco = self.settings.ecology
+        base_e = self.settings.physics.default_food_energy
+        per_biome = self.food_spawn_override if self.food_spawn_override is not None else eco.food_spawn_per_biome
+        base_count = max(1, (per_biome * climate.food_spawn_num) // max(1, climate.food_spawn_den))
+        if not eco.dynamic_food_enabled or self.food_spawn_override is not None:
+            return base_count, base_e
+
+        live_cells = [cache.entities[eid] for eid in cache.live_cell_ids if eid in cache.entities]
+        n_cells = len(live_cells)
+        food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
+        avg_e = (sum(c.energy for c in live_cells) // max(1, n_cells)) if n_cells else base_e
+
+        target_food = max(165, min(260, n_cells * 3 + 55))
+        if food_now >= target_food or len(cache.entities) >= self.settings.ice_age_trigger_files - 1000:
+            return 0, base_e
+
+        hunger_boost = 0
+        energy_bonus = 0
+        if n_cells < 22 or (n_cells > 0 and avg_e < 130) or food_now < max(90, n_cells * 2):
+            hunger_boost = 1
+            energy_bonus = 30
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(75, n_cells * 2):
+            hunger_boost = 1
+            energy_bonus = 25
+        if n_cells >= 95:
+            return 1, base_e
+        return min(2, base_count + hunger_boost), min(165, base_e + energy_bonus)
+
     def spawn_periodic(
         self,
         cache: WorldMemoryCache,
@@ -198,7 +250,7 @@ class Spawner:
         climate: ClimateModifiers,
         total_files: int,
     ) -> dict[str, int]:
-        """Replenish .food and occasional .virx respecting the 20k hard file cap. # [ALIFE-T016]"""
+        """Dynamically replenish polymorphic .food_<SUBTYPE>, substrates, and .virx respecting hard caps. # [ALIFE-V3-SPAWN]"""
         eco = self.settings.ecology
         food_added = 0
         virx_added = 0
@@ -209,24 +261,32 @@ class Spawner:
             return {"food": 0, "virx": 0}
 
         if tick > 0 and tick % max(1, eco.food_spawn_interval) == 0:
-            food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
+            base_count, food_energy = self._dynamic_food_plan(cache, climate)
             available = [f for f in folders if f.file_count < self.settings.folder_capacity - 15]
-            if available and food_now < 950:
-                per_biome = self.food_spawn_override if self.food_spawn_override is not None else eco.food_spawn_per_biome
-                base_count = max(1, (per_biome * climate.food_spawn_num) // max(1, climate.food_spawn_den))
+            if available and base_count > 0:
                 cell_folders = [
                     f for f in available
                     if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
                 ]
-                pool = cell_folders if cell_folders else available
-                sample_n = min(8, len(pool))
-                chosen = self.rng.sample(pool, sample_n)
+                pool = cell_folders if (cell_folders and self.rng.random() < 0.85) else available
+                n_live = len(cache.live_cell_ids)
+                chosen = self.rng.sample(pool, min(5 if n_live >= 45 else 4, len(pool)))
                 for folder in chosen:
-                    for _ in range(base_count):
+                    sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
+                    for idx_p in range(base_count):
                         if total_files + food_added >= self.settings.max_files:
                             break
-                        if self._spawn_single_matter(cache, folder, "food", self.settings.physics.default_food_energy, tick, is_init=False):
+                        s_tag = "BIOF" if (idx_p == 0 and self.rng.random() < 0.14) else sub
+                        pkt_e = food_energy + (20 if s_tag == "BIOF" else 0)
+                        if self._spawn_single_matter(cache, folder, "food", pkt_e, tick, is_init=False, subtype=s_tag):
                             food_added += 1
+
+        if tick > 0 and tick % 20 == 0 and sum(1 for eid in cache.inert_ids if eid in cache.entities) < 90:
+            sub_folder = self.rng.choice(folders)
+            if sub_folder.file_count < 400:
+                sub_ext = BIOME_SUBSTRATE_EXT.get(sub_folder.biome, "dfhd")
+                self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=115, subtype="BIOME")
+                self._spawn_single_matter(cache, sub_folder, "dung", 115, tick, is_init=False, subtype="CARR")
 
         if tick >= 80 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
             if total_files + food_added < self.settings.max_files:
@@ -236,16 +296,22 @@ class Spawner:
         return {"food": food_added, "virx": virx_added}
 
     def god_rain_food(self, cache: WorldMemoryCache, tick: int, count: int = 25, energy_each: int = 120) -> int:
-        folders = list(cache.folders.values())
+        folders = [f for f in cache.folders.values() if f.file_count < self.settings.folder_capacity - 10]
         if not folders:
             return 0
+        occupied = [
+            f for f in folders
+            if any(cache.entities[eid].ext == "cell" for eid in cache.folder_entities.get(f.folder_id, ()) if eid in cache.entities)
+        ]
+        pool = occupied if occupied else folders
         added = 0
         total_files = len(cache.entities)
-        for _ in range(max(1, count)):
+        for idx in range(max(1, count)):
             if total_files + added >= self.settings.max_files:
                 break
-            folder = self.rng.choice(folders)
-            if self._spawn_single_matter(cache, folder, "food", energy_each, tick, is_init=False):
+            folder = self.rng.choice(pool)
+            sub = "BIOF" if idx % 5 == 0 else BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
+            if self._spawn_single_matter(cache, folder, "food", energy_each, tick, is_init=False, subtype=sub):
                 added += 1
         return added
 
@@ -258,15 +324,19 @@ class Spawner:
         tick: int,
         *,
         is_init: bool,
+        trapped_energy: int = 0,
+        subtype: str = "",
     ) -> bool:
         rec, raw = make_matter_record(
             cache,
             folder,
             ext=ext,
             energy=int(energy),
+            trapped_energy=int(trapped_energy),
             tick=tick,
             physics=self.settings.physics,
             rng=self.rng,
+            subtype=subtype,
         )
         try:
             self.warden.write_file(
@@ -279,9 +349,10 @@ class Spawner:
         except CapacityDeniedError:
             return False
         cache.upsert_entity(rec)
-        if energy > 0:
+        total_e = int(energy) + int(trapped_energy)
+        if total_e > 0:
             if is_init:
-                self.ledger.record_init(energy)
+                self.ledger.record_init(total_e)
             else:
-                self.ledger.record_spawn(energy)
+                self.ledger.record_spawn(total_e)
         return True

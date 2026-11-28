@@ -47,6 +47,7 @@ class TheWarden:
         self._survival_buffers: dict[str, int] = {}
         self._folder_cache: dict[str, Path] = {}
         self._ensured_folders: set[str] = set()
+        self._valid_filenames: set[str] = set()
         self.root_path.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
@@ -69,6 +70,14 @@ class TheWarden:
             raise SandboxViolation(f"Filename failed strict regex: {filename!r}")
         extract_validated_extension(filename)
         return filename
+
+    def _validate_filename_fast(self, filename: str) -> str:
+        if filename in self._valid_filenames:
+            return filename
+        clean = self.validate_filename(filename)
+        if len(self._valid_filenames) < 50000:
+            self._valid_filenames.add(clean)
+        return clean
 
     def folder_depth(self, rel_folder: str) -> int:
         norm = self.normalize_rel_folder(rel_folder)
@@ -99,13 +108,17 @@ class TheWarden:
         return norm, target
 
     def resolve_file(self, rel_folder: str, filename: str) -> tuple[str, str, Path]:
+        norm_folder, rel_key, folder_abs, clean_name = self._resolve_file_fast(rel_folder, filename)
+        return norm_folder, rel_key, Path(f"{folder_abs}\\{clean_name}")
+
+    def _resolve_file_fast(self, rel_folder: str, filename: str) -> tuple[str, str, Path, str]:
         norm_folder, folder_abs = self.resolve_folder(rel_folder)
-        clean_name = self.validate_filename(filename)
+        clean_name = self._validate_filename_fast(filename)
         full_str = f"{folder_abs}\\{clean_name}"
         if len(full_str) > self.settings.max_path_length:
             raise WallDeniedError(f"File path exceeds {self.settings.max_path_length} chars")
         rel_key = f"{norm_folder}\\{clean_name}"
-        return norm_folder, rel_key, Path(full_str)
+        return norm_folder, rel_key, folder_abs, full_str
 
     def activate_survival_buffer(self, rel_folder: str, current_tick: int) -> None:
         norm = self.normalize_rel_folder(rel_folder)
@@ -179,48 +192,54 @@ class TheWarden:
         enforce_capacity: bool = True,
         is_pioneer_scavenger: bool = False,
     ) -> Path:
-        norm, rel_key, abs_path = self.resolve_file(rel_folder, filename)
+        norm, rel_key, folder_abs, full_str = self._resolve_file_fast(rel_folder, filename)
         with self._vfs_lock:
-            self.ensure_folder(norm)
-            already_exists = self.file_exists(norm, filename)
-            if enforce_capacity and not already_exists:
-                cnt = folder_count if folder_count is not None else self.folder_file_count(norm)
-                self.check_folder_entry(norm, cnt, current_tick, is_pioneer_scavenger=is_pioneer_scavenger)
+            if norm not in self._ensured_folders:
+                self.ensure_folder(norm)
             if self.is_virtual:
+                if enforce_capacity and rel_key not in self._vfs_files:
+                    cnt = folder_count if folder_count is not None else len(self._vfs_folders.get(norm, ()))
+                    self.check_folder_entry(norm, cnt, current_tick, is_pioneer_scavenger=is_pioneer_scavenger)
                 self._vfs_folders.setdefault(norm, set()).add(filename)
                 self._vfs_files[rel_key] = data
-                return abs_path
-        abs_path.write_bytes(data)
-        return abs_path
+                return folder_abs / filename
+            if enforce_capacity and not os.path.exists(full_str):
+                cnt = folder_count if folder_count is not None else self.folder_file_count(norm)
+                self.check_folder_entry(norm, cnt, current_tick, is_pioneer_scavenger=is_pioneer_scavenger)
+        with open(full_str, "wb") as fp:
+            fp.write(data)
+        return Path(full_str)
 
     def read_file(self, rel_folder: str, filename: str) -> bytes:
-        norm, rel_key, abs_path = self.resolve_file(rel_folder, filename)
+        _, rel_key, _, full_str = self._resolve_file_fast(rel_folder, filename)
         if self.is_virtual:
             with self._vfs_lock:
                 if rel_key not in self._vfs_files:
                     raise FileNotFoundError(rel_key)
                 return self._vfs_files[rel_key]
-        return abs_path.read_bytes()
+        with open(full_str, "rb") as fp:
+            return fp.read()
 
     def file_exists(self, rel_folder: str, filename: str) -> bool:
-        _, rel_key, abs_path = self.resolve_file(rel_folder, filename)
+        _, rel_key, _, full_str = self._resolve_file_fast(rel_folder, filename)
         if self.is_virtual:
             with self._vfs_lock:
                 return rel_key in self._vfs_files
-        return abs_path.is_file()
+        return os.path.isfile(full_str)
 
     def delete_file(self, rel_folder: str, filename: str) -> bool:
-        norm, rel_key, abs_path = self.resolve_file(rel_folder, filename)
+        norm, rel_key, _, full_str = self._resolve_file_fast(rel_folder, filename)
         if self.is_virtual:
             with self._vfs_lock:
                 removed = self._vfs_files.pop(rel_key, None) is not None
                 if norm in self._vfs_folders:
                     self._vfs_folders[norm].discard(filename)
                 return removed
-        if abs_path.exists():
-            abs_path.unlink()
+        try:
+            os.unlink(full_str)
             return True
-        return False
+        except FileNotFoundError:
+            return False
 
     def move_file(
         self,
@@ -233,10 +252,11 @@ class TheWarden:
         dst_count: int | None = None,
         is_pioneer_scavenger: bool = False,
     ) -> Path:
-        src_norm, src_key, src_abs = self.resolve_file(src_folder, src_name)
-        dst_norm, dst_key, dst_abs = self.resolve_file(dst_folder, dst_name)
+        src_norm, src_key, _, src_str = self._resolve_file_fast(src_folder, src_name)
+        dst_norm, dst_key, dst_abs, dst_str = self._resolve_file_fast(dst_folder, dst_name)
         with self._vfs_lock:
-            self.ensure_folder(dst_norm)
+            if dst_norm not in self._ensured_folders:
+                self.ensure_folder(dst_norm)
             if src_norm != dst_norm:
                 cnt = dst_count if dst_count is not None else self.folder_file_count(dst_norm)
                 self.check_folder_entry(dst_norm, cnt, current_tick, is_pioneer_scavenger=is_pioneer_scavenger)
@@ -245,9 +265,9 @@ class TheWarden:
                 self._vfs_folders.get(src_norm, set()).discard(src_name)
                 self._vfs_folders.setdefault(dst_norm, set()).add(dst_name)
                 self._vfs_files[dst_key] = payload
-                return dst_abs
-        os.replace(src_abs, dst_abs)
-        return dst_abs
+                return dst_abs / dst_name
+        os.replace(src_str, dst_str)
+        return Path(dst_str)
 
     def rename_file(self, rel_folder: str, old_name: str, new_name: str) -> Path:
         return self.move_file(rel_folder, old_name, rel_folder, new_name)

@@ -16,23 +16,54 @@ def _plan_eat(
     max_ap: int,
     exclude_targets: set[str] | None = None,
 ) -> ActionIntent:
-    """Blindly attempt to consume matching digest matter in same folder (no hoarding guard). # [ALIFE-T021]"""
+    """Blindly attempt to consume matching digest matter in same folder (kin-aware via species_hash, no hoarding guard). # [ALIFE-V3-INSTINCT]"""
     dna = ent.get_dna()
     digest = set(dna.get("digest", [".food"]))
+    keen = int((dna.get("traits") or {}).get("keen_sense", 0))
     entities = engine.cache.entities
+    folder_eids = engine.cache.folder_entities.get(ent.folder_id, ())
+    is_pred = ".cell" in digest
+    same_sp_cnt = 0
+    non_kin_cell_cnt = 0
+    if is_pred and len(folder_eids) >= 4:
+        for ceid in folder_eids:
+            other_c = entities.get(ceid)
+            if other_c is not None and not other_c.is_dead and other_c.ext == "cell":
+                if other_c.species_hash == ent.species_hash:
+                    same_sp_cnt += 1
+                elif ceid != ent.entity_id:
+                    non_kin_cell_cnt += 1
+    allow_territorial = is_pred and same_sp_cnt >= 3 and non_kin_cell_cnt == 0
+
     dst_id = ""
-    # Iterate folder_entities IDs directly with 0 list allocation; avoid targeting same item twice in 1 tick
-    for eid in engine.cache.folder_entities.get(ent.folder_id, ()):
+    best_score = -1
+    for eid in folder_eids:
         if eid == ent.entity_id or (exclude_targets and eid in exclude_targets):
             continue
         other = entities.get(eid)
         if other is None or other.is_dead:
             continue
+        if other.ext == "cell":
+            if other.parent_m == ent.entity_id or ent.parent_m == other.entity_id:
+                continue
+            if other.species_hash and other.species_hash == ent.species_hash and not allow_territorial:
+                continue  # Kin recognition via species_hash unless predator crowding triggers territorial cull
         if f".{other.ext}" in digest:
-            dst_id = eid
-            if exclude_targets is not None:
-                exclude_targets.add(eid)
-            break
+            if keen <= 0 and not (".cell" in digest and len(digest) > 1):
+                dst_id = eid
+                break
+            base_val = other.energy + other.trapped_energy
+            if other.ext == "cell":
+                other_digest = set(other.get_dna().get("digest", []))
+                prey_bonus = 220 if ".food" in other_digest else (20 if (".dung" in other_digest or any(x not in {".food", ".cell"} for x in other_digest)) else 120)
+            else:
+                prey_bonus = 0
+            score = base_val + prey_bonus
+            if score > best_score:
+                best_score = score
+                dst_id = eid
+    if dst_id and exclude_targets is not None:
+        exclude_targets.add(dst_id)
     return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id=dst_id, ap_step=step, src_max_ap=max_ap)
 
 

@@ -18,7 +18,24 @@ except ImportError:
 EXT_PATTERN = re.compile(r"^[a-z]{4}$")
 CHECKSUM_SUFFIX_RE = re.compile(rb',"checksum":"([0-9a-f]{64})"\}\Z')
 CORE_EXTENSIONS = frozenset({"cell", "food", "dung", "pher", "virx"})
-INERT_SEED_EXTENSIONS = frozenset({"dfhd", "toxn", "bone"})
+INERT_SEED_EXTENSIONS = frozenset({"dfhd", "toxn", "bone", "alga", "nect", "crys", "spor"})
+FOOD_SUBTYPES = ("ALGA", "NECT", "CRYS", "SPOR", "BIOF", "HERB")
+BIOME_FOOD_SUBTYPE: dict[str, str] = {
+    "RUNG": "NECT",
+    "BIEN": "ALGA",
+    "DAM": "ALGA",
+    "HANG": "CRYS",
+    "SAMAC": "CRYS",
+    "TUYET": "SPOR",
+}
+BIOME_SUBSTRATE_EXT: dict[str, str] = {
+    "RUNG": "nect",
+    "BIEN": "alga",
+    "DAM": "alga",
+    "HANG": "crys",
+    "SAMAC": "crys",
+    "TUYET": "spor",
+}
 
 
 class ValidationError(ValueError):

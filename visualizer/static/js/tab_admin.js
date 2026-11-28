@@ -55,6 +55,9 @@
 
       const cmdMap = [
         ["btn-adm-food", "RAIN_FOOD", { count: 40, energy: 100 }, "Đã rải mưa 40 gói .food!"],
+        ["btn-adm-selftest", "TRIGGER_SELF_TEST", {}, "Đã kích hoạt chu kỳ Tự Kiểm Thử (0 Can Thiệp)!"],
+        ["btn-adm-mutant", "INJECT_MUTANT_BRANCH", { role: "auto", count: 3 }, "Đã thả nhánh tiến hóa ngẫu nhiên mới + cơ chất!"],
+        ["btn-adm-revive", "REVIVE_BEST_ELITE", { role: "any", count: 4 }, "Đã hồi sinh giống ưu tú điểm cao nhất!"],
         ["btn-adm-winter", "SET_CLIMATE", { season: "WINTER", duration: 200 }, "Đã ép Mùa Đông (200 ticks)!"],
         ["btn-adm-spring", "SET_CLIMATE", { season: "SPRING", duration: 200 }, "Đã ép Mùa Xuân (200 ticks)!"],
         ["btn-adm-drought", "SET_CLIMATE", { season: "DROUGHT", duration: 180 }, "Đã ép Hạn Hán (180 ticks)!"],

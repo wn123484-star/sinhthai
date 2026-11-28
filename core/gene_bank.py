@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from entities.creature import classify_diet_role, compute_species_hash, normalize_digest
+from entities.creature import classify_diet_role, compute_species_hash, derive_evo_tag, normalize_digest, normalize_traits
 from visualizer.morphology import dna_to_morphology, render_morphology_svg
 
 GENE_BANK_SCHEMA = """
@@ -62,7 +62,8 @@ class GeneBank:
         gene_id: str | None = None,
     ) -> dict[str, Any]:
         """Distill and persist a lineage DNA + morphology SVG into Gene Bank. # [ALIFE-V2-T010]"""
-        clean_dna = {
+        traits = normalize_traits(dna.get("traits"))
+        clean_dna: dict[str, Any] = {
             "vision": max(0, min(3, int(dna.get("vision", 1)))),
             "max_ap": max(1, min(5, int(dna.get("max_ap", 2)))),
             "digest": normalize_digest(list(dna.get("digest", [".food"]))),
@@ -70,13 +71,16 @@ class GeneBank:
             "brain": [str(op) for op in (dna.get("brain") or ["EAT", "RANDOM_WALK"])][:12],
             "toxic_hash": str(dna.get("toxic_hash", "")),
         }
+        if traits:
+            clean_dna["traits"] = traits
         sh = species_hash or compute_species_hash(clean_dna)
         role = classify_diet_role(clean_dna["digest"])
+        evo_tag = derive_evo_tag(clean_dna)
         morph = dna_to_morphology(clean_dna, species_hash=sh, energy=320)
         svg = render_morphology_svg(clean_dna, species_hash=sh, size=96)
         gid = gene_id or f"GENE_{uuid.uuid4().hex[:8].upper()}"
         now = time.time()
-        name_clean = str(custom_name or strain_name or sh).strip() or sh
+        name_clean = str(custom_name or strain_name or f"{sh}_{evo_tag}").strip() or sh
         strain = str(strain_name or name_clean)
 
         self.conn.execute(
