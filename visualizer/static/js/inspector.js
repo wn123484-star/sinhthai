@@ -12,6 +12,15 @@
     bone: "Khoáng Xương Trơ (.bone)",
   };
 
+  const TRAIT_NAMES_VI = {
+    armor: "🛡️ Giáp sừng",
+    ferocity: "⚔️ Nanh săn",
+    antitoxin: "🧪 Kháng độc",
+    chemosynthesis: "⚗️ Hóa tổng hợp",
+    cold_resist: "❄️ Chịu lạnh",
+    keen_sense: "🎯 Giác quan bén",
+  };
+
   function escHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -32,9 +41,11 @@
       const e = data.entity || {};
       if (e.ext !== "cell") {
         const label = MATTER_NAMES_VI[e.ext] || `Vật chất đột biến (.${e.ext})`;
+        const subTag = e.subtype ? `.${e.ext}_${String(e.subtype).toLowerCase()}` : `.${e.ext}`;
         renderInspectorMessage(`
           <div class="insp-card">
             <strong>🧪 ${escHtml(label)}</strong>
+            <div class="muted">Định danh hậu tố: <code>${escHtml(subTag)}</code> • Tệp: <code>${escHtml(e.filename || "")}</code></div>
             <div class="kv-grid">
               <div class="kv-item"><span>Mã thực thể</span><strong>${escHtml(e.entity_id)}</strong></div>
               <div class="kv-item"><span>Năng lượng</span><strong>${e.energy} (Kẹt: ${e.trapped_energy})</strong></div>
@@ -52,6 +63,10 @@
       const roleVi = global.GodEyeApi.ROLE_VI[sp.diet_role] || "Ăn cỏ";
       const brainChips = (dna.brain || []).map((op) => `<span class="op-chip">${escHtml(op)}</span>`).join("");
       const digestChips = (dna.digest || []).map((d) => `<span class="op-chip">${escHtml(d)}</span>`).join("");
+      const traitEntries = Object.entries(dna.traits || {}).filter(([, v]) => Number(v) > 0);
+      const traitChips = traitEntries.length
+        ? traitEntries.map(([k, v]) => `<span class="op-chip">${escHtml(TRAIT_NAMES_VI[k] || k)} Lv.${v}</span>`).join("")
+        : `<span class="muted">Chưa đột biến thuộc tính mới</span>`;
       const toxText = dna.toxic_hash ? `☣️ Có độc (${escHtml(dna.toxic_hash)})` : "Không độc tố";
 
       renderInspectorMessage(`
@@ -60,8 +75,8 @@
             <div class="insp-svg-box">${data.svg || "🧬"}</div>
             <div>
               <strong>${escHtml(sp.name || e.species_hash)}</strong>
-              <div class="muted">${escHtml(roleVi)} • Thế hệ ${e.generation}</div>
-              <div class="muted">Mã loài: <code>${escHtml(e.species_hash)}</code></div>
+              <div class="muted">${escHtml(roleVi)} [${escHtml(e.subtype || sp.evo_tag || "BASE")}] • Thế hệ ${e.generation}</div>
+              <div class="muted">Mã loài: <code>${escHtml(e.species_hash)}</code> • Điểm ưu tú: <b>${sp.fitness_score ?? 0}</b></div>
             </div>
           </div>
           <div class="toolbar">
@@ -92,9 +107,11 @@
         <div class="insp-card">
           <strong>🥗 Phổ Tiêu Hóa (Digest)</strong>
           <div class="chip-row">${digestChips}</div>
+          <strong>✨ Thuộc Tính Tiến Hóa (Traits)</strong>
+          <div class="chip-row">${traitChips}</div>
           <strong>🧠 Chuỗi Bản Năng Đầy Đủ (Brain)</strong>
           <div class="chip-row">${brainChips}</div>
-          <div class="muted">Đồng loại đang sống cùng loài: ${(data.siblings || []).length}</div>
+          <div class="muted">Tệp: <code>${escHtml(e.filename || "")}</code> • Đồng loại: ${(data.siblings || []).length}</div>
         </div>
       `);
 

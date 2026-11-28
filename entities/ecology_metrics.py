@@ -66,6 +66,7 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
     species_counts: Counter[str] = Counter()
     brain_counter: Counter[str] = Counter()
     brain_rep_sp: dict[str, str] = {}
+    trait_counts: Counter[str] = Counter()
     sum_v = sum_ap = sum_eff = sum_blen = toxic_c = dig_c = sum_gen = max_gen = 0
 
     for r in cell_rows:
@@ -89,6 +90,9 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             toxic_c += 1
         if "DIG" in brain:
             dig_c += 1
+        for tk, tv in (dna.get("traits") or {}).items():
+            if int(tv or 0) > 0:
+                trait_counts[tk] += 1
         bkey = " → ".join(brain[:6]) or "RANDOM_WALK"
         brain_counter[bkey] += 1
         brain_rep_sp.setdefault(bkey, sh)
@@ -103,6 +107,7 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
         "trophic": trophic,
         "max_gen": max_gen,
         "avg_gen": round(sum_gen / n, 2) if n else 0.0,
+        "emergent_traits": dict(trait_counts),
         "dna_complexity": {
             "avg_vision": round(sum_v / n, 2) if n else 0.0,
             "avg_max_ap": round(sum_ap / n, 2) if n else 0.0,
@@ -110,6 +115,7 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             "avg_brain_len": round(sum_blen / n, 2) if n else 0.0,
             "toxic_pct": round((toxic_c * 100.0) / n, 1) if n else 0.0,
             "dig_gene_pct": round((dig_c * 100.0) / n, 1) if n else 0.0,
+            "traits_cells_pct": round((sum(trait_counts.values()) * 100.0) / max(1, n), 1) if n else 0.0,
         },
         "top_brains": [
             {
@@ -174,6 +180,7 @@ def compute_ecology_analytics_from_db(conn: sqlite3.Connection) -> dict[str, Any
         "shannon": {"h_index": cell_info["shannon_h"], "evenness": cell_info["evenness"], "active_species": cell_info["active_species"]},
         "trophic_pyramid": cell_info["trophic"],
         "dna_complexity": cell_info["dna_complexity"],
+        "emergent_traits": cell_info["emergent_traits"],
         "vital_rates_100t": {
             "births_net": births_100,
             "deaths_net": deaths_100,

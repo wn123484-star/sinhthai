@@ -24,6 +24,27 @@ VALID_BRAIN_OPS = (
 )
 
 VISION_BMR_COST = {0: 0, 1: 1, 2: 3, 3: 6}
+TRAIT_LIMITS: dict[str, int] = {
+    "armor": 3,
+    "ferocity": 3,
+    "antitoxin": 3,
+    "chemosynthesis": 3,
+    "cold_resist": 2,
+    "keen_sense": 2,
+}
+
+
+def normalize_traits(raw_traits: Any) -> dict[str, int]:
+    """Sanitize emergent integer traits, omitting zero-valued keys for backward compatibility. # [ALIFE-V3-TRAITS]"""
+    if not isinstance(raw_traits, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, max_lvl in TRAIT_LIMITS.items():
+        if key in raw_traits:
+            lvl = max(0, min(max_lvl, int(raw_traits[key] or 0)))
+            if lvl > 0:
+                out[key] = lvl
+    return out
 
 
 def normalize_digest(raw_digest: list[str]) -> list[str]:
@@ -36,9 +57,42 @@ def normalize_digest(raw_digest: list[str]) -> list[str]:
     return cleaned or [".food"]
 
 
+def derive_evo_tag(dna: dict[str, Any]) -> str:
+    """Derive human-readable evolutionary suffix tag (e.g. APEX_ATX, HERB_ARM, PURI_CHM). # [ALIFE-V3-TRAITS]"""
+    exts = {d.lstrip(".") for d in dna.get("digest", [".food"])}
+    traits = normalize_traits(dna.get("traits"))
+    if "cell" in exts:
+        base = "APEX" if (traits.get("ferocity", 0) >= 2 or traits.get("antitoxin", 0) >= 2) else "PRED"
+    elif any(ext not in {"food", "cell", "dung", "pher", "virx"} for ext in exts):
+        base = "PURI"
+    elif "dung" in exts and "food" in exts:
+        base = "OMNI"
+    elif "dung" in exts:
+        base = "SCAV"
+    else:
+        base = "HERB"
+
+    if traits.get("antitoxin", 0) >= 2:
+        return f"{base}_ATX"
+    if traits.get("ferocity", 0) >= 2:
+        return f"{base}_FER"
+    if traits.get("armor", 0) >= 2:
+        return f"{base}_ARM"
+    if traits.get("chemosynthesis", 0) >= 2:
+        return f"{base}_CHM"
+    if traits.get("cold_resist", 0) >= 1:
+        return f"{base}_ICE"
+    if dna.get("toxic_hash"):
+        return f"{base}_TOX"
+    if "DIG" in dna.get("brain", []):
+        return f"{base}_DIG"
+    return base
+
+
 def compute_species_hash(dna: dict[str, Any]) -> str:
     """Deterministic genotype hash invariant to dynamic energy/ID/checksum. # [ALIFE-T009]"""
-    genotype = {
+    traits = normalize_traits(dna.get("traits"))
+    genotype: dict[str, Any] = {
         "vision": int(dna.get("vision", 0)),
         "max_ap": int(dna.get("max_ap", 1)),
         "digest": sorted(normalize_digest(list(dna.get("digest", [".food"])))),
@@ -46,6 +100,8 @@ def compute_species_hash(dna: dict[str, Any]) -> str:
         "toxic": bool(dna.get("toxic_hash", "")),
         "brain": list(dna.get("brain", ["EAT", "RANDOM_WALK"])),
     }
+    if traits:
+        genotype["traits"] = traits
     digest = hashlib.sha256(fast_dumps(genotype, sort_keys=True)).hexdigest()[:8].upper()
     return f"SP_{digest}"
 
@@ -58,16 +114,25 @@ def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
     brain = list(dna.get("brain", []))
     digest = list(dna.get("digest", []))
     toxic_cost = 1 if dna.get("toxic_hash") else 0
+    traits = normalize_traits(dna.get("traits"))
+    trait_cost = (
+        traits.get("armor", 0) // 2
+        + traits.get("ferocity", 0) // 2
+        + traits.get("antitoxin", 0) // 2
+        + (traits.get("chemosynthesis", 0) // 2)
+        + (traits.get("cold_resist", 0) // 2)
+        + (traits.get("keen_sense", 0) // 2)
+    )
 
     logical_len = len(fast_dumps(dna, sort_keys=True))
-    complexity_cost = logical_len // 120
+    complexity_cost = logical_len // 150
     brain_cost = len(brain) // 3
     ap_cost = (max_ap - 1) // 2
     eff_cost = max(0, (eff_pct - 20) // 20)
     digest_cost = max(0, len(digest) - 1)
-    vision_cost = VISION_BMR_COST.get(vision, 6)
+    vision_cost = min(4, VISION_BMR_COST.get(vision, 4)) if "cell" in [d.lstrip(".") for d in digest] else VISION_BMR_COST.get(vision, 6)
 
-    total = int(base_bmr) + vision_cost + ap_cost + eff_cost + digest_cost + brain_cost + toxic_cost + complexity_cost
+    total = int(base_bmr) + vision_cost + ap_cost + eff_cost + digest_cost + brain_cost + toxic_cost + trait_cost + complexity_cost
     return max(1, int(total))
 
 
@@ -76,6 +141,18 @@ def classify_diet_role(digest: list[str]) -> str:
     if "cell" in exts:
         return "predator"
     if any(ext not in {"food", "cell", "pher", "virx"} for ext in exts):
+        return "scavenger"
+    return "herbivore"
+
+
+def classify_guild(dna: dict[str, Any]) -> str:
+    """Fine-grained 4-tier guild including waste/substrate purifiers. # [ALIFE-V3-TRAITS]"""
+    exts = {d.lstrip(".") for d in dna.get("digest", [".food"])}
+    if "cell" in exts:
+        return "predator"
+    if any(ext not in {"food", "cell", "dung", "pher", "virx"} for ext in exts):
+        return "waste_eater"
+    if "dung" in exts:
         return "scavenger"
     return "herbivore"
 
@@ -128,7 +205,8 @@ def create_cell_record(
     pos_y: float | None = None,
 ) -> tuple[EntityRecord, bytes]:
     """Instantiate a living .cell EntityRecord + signed payload bytes. # [ALIFE-T009]"""
-    clean_dna = {
+    traits = normalize_traits(dna.get("traits"))
+    clean_dna: dict[str, Any] = {
         "vision": max(0, min(3, int(dna.get("vision", 1)))),
         "max_ap": max(1, min(5, int(dna.get("max_ap", 2)))),
         "digest": normalize_digest(list(dna.get("digest", [".food"]))),
@@ -136,10 +214,13 @@ def create_cell_record(
         "brain": [op for op in dna.get("brain", ["EAT", "RANDOM_WALK"]) if op in VALID_BRAIN_OPS] or ["RANDOM_WALK"],
         "toxic_hash": str(dna.get("toxic_hash", "")),
     }
+    if traits:
+        clean_dna["traits"] = traits
+    evo_tag = derive_evo_tag(clean_dna)
     species_hash = compute_species_hash(clean_dna)
     bmr = compute_dynamic_bmr(clean_dna, physics.base_bmr)
     eid = cache.next_entity_id("C")
-    filename = generate_cell_filename(tick, parent_m, parent_f, queue_index)
+    filename = generate_cell_filename(tick, parent_m, parent_f, queue_index, evo_tag=evo_tag)
     payload, raw, checksum = build_cell_payload(
         entity_id=eid,
         energy=int(energy),
@@ -178,6 +259,7 @@ def create_cell_record(
         checksum=checksum,
         pos_x=px,
         pos_y=py,
+        subtype=evo_tag,
         dna_cache=clean_dna,
         disk_dirty=False,
         diet_role=classify_diet_role(clean_dna["digest"]),

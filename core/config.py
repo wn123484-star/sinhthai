@@ -56,6 +56,11 @@ class EcologyConfig:
     virx_spawn_interval: int = 250
     climate_cycle_ticks: int = 180
     auto_reseed_on_extinction: bool = False
+    dynamic_food_enabled: bool = True
+    mutant_radiation_interval: int = 140
+    self_test_window_ticks: int = 180
+    elite_revive_cooldown_ticks: int = 80
+    governor_enabled: bool = True
 
 
 @dataclass(frozen=True)

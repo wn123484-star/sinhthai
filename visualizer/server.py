@@ -30,6 +30,9 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "INJECT_LINEAGE",
     "RECOVER_SNAPSHOT",
     "UPDATE_LIVE_SETTINGS",
+    "TRIGGER_SELF_TEST",
+    "INJECT_MUTANT_BRANCH",
+    "REVIVE_BEST_ELITE",
 })
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -102,6 +105,10 @@ def _register_v2_routes(app: FastAPI, queries: GodEyeQueries) -> None:
     @app.get("/api/lineage/tree")
     def api_lineage_tree() -> dict[str, Any]:
         return _safe_query(queries.get_lineage_tree_and_fossils)
+
+    @app.get("/api/elites")
+    def api_elites(limit: int = Query(30, ge=1, le=100)) -> dict[str, Any]:
+        return {"items": _safe_query(lambda: queries.get_elite_hall(limit=limit))}
 
     @app.get("/api/folder/{folder_id}")
     def api_folder_detail(folder_id: str) -> dict[str, Any]:

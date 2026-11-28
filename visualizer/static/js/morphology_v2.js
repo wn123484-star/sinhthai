@@ -78,6 +78,24 @@
       }
     }
 
+    // Armor ring + antitoxin halo (emergent attributes)
+    if (m.antitoxin_halo) {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(rx, ry) + 4.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if ((m.armor_rings || 0) > 0) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx + 2.5, ry + 2.5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1 + m.armor_rings * 0.45;
+      ctx.stroke();
+    }
+
     // Bilayer cell body + luminous energy nucleus
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);

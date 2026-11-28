@@ -123,6 +123,35 @@
             `).join("")
           : `<p class="muted">Chưa có sinh vật sống để thống kê bản năng.</p>`;
       }
+
+      const gov = d.governor || {};
+      const govPill = document.getElementById("gov-verdict-pill");
+      const govKpis = document.getElementById("gov-detail-kpis");
+      const subBox = document.getElementById("subtypes-chips");
+      const traitBox = document.getElementById("traits-chips");
+      if (govPill) govPill.textContent = gov.regime_vi || "🔬 Bộ Tự Cân Bằng Sẵn Sàng";
+      if (govKpis) {
+        govKpis.innerHTML = `
+          <div class="mini-stat"><span>Điểm nền → Hiện tại</span><strong>${gov.baseline_score ?? 0} → ${gov.current_score ?? 0} (${(gov.score_delta ?? 0) >= 0 ? "+" : ""}${gov.score_delta ?? 0})</strong></div>
+          <div class="mini-stat"><span>Tự kiểm thử Đạt / Lỗi</span><strong>${gov.passed_self_tests ?? 0} / ${gov.failed_self_tests ?? 0}</strong></div>
+          <div class="mini-stat"><span>Lần can thiệp căng</span><strong>${gov.interventions_total ?? 0} lần</strong></div>
+          <div class="mini-stat"><span>Hồi sinh giống ưu tú</span><strong>${gov.elites_revived_total ?? 0} đợt</strong></div>
+          <div class="mini-stat"><span>Nhánh ngẫu nhiên đã thả</span><strong>${gov.branches_injected_total ?? 0} nhánh</strong></div>
+          <div class="mini-stat"><span>Tỷ lệ loài thống trị</span><strong>${gov.dominant_share_pct ?? 0}%</strong></div>
+        `;
+      }
+      if (subBox) {
+        const subs = d.matter_subtypes || [];
+        subBox.innerHTML = subs.length
+          ? subs.map((s) => `<span class="op-chip">.${s.ext}${s.sub !== "BASE" ? `_${String(s.sub).toLowerCase()}` : ""}: ${s.cnt}</span>`).join("")
+          : `<span class="muted">Chưa có dữ liệu hậu tố</span>`;
+      }
+      if (traitBox) {
+        const tr = Object.entries(d.emergent_traits || {});
+        traitBox.innerHTML = tr.length
+          ? tr.map(([k, v]) => `<span class="op-chip">${k}: ${v} cá thể</span>`).join("")
+          : `<span class="muted">Đang chờ đột biến thuộc tính mới...</span>`;
+      }
     }
 
     _renderCharts(d) {

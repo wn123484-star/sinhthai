@@ -10,6 +10,10 @@ from core.state_db import EntityRecord, FolderRecord, WorldMemoryCache
 from core.validator import CORE_EXTENSIONS, sign_payload, validate_extension
 
 
+def _clean_subtype(subtype: str) -> str:
+    return "".join(ch for ch in (subtype or "").upper() if ch.isalnum())[:8]
+
+
 def create_matter_payload(
     *,
     entity_id: str,
@@ -20,9 +24,11 @@ def create_matter_payload(
     durability: int = 0,
     trapped_energy: int = 0,
     source_id: str = "",
+    subtype: str = "",
 ) -> tuple[dict[str, Any], bytes, str]:
-    """Create canonical matter payload + signed JSON bytes + checksum. # [ALIFE-T008]"""
+    """Create canonical matter payload + signed JSON bytes + checksum. # [ALIFE-V3-MATTER]"""
     clean_ext = validate_extension(ext)
+    clean_sub = _clean_subtype(subtype)
     payload: dict[str, Any] = {
         "id": entity_id,
         "type": clean_ext,
@@ -33,6 +39,9 @@ def create_matter_payload(
         "created_tick": int(tick),
         "source_id": source_id,
     }
+    if clean_sub:
+        payload["subtype"] = clean_sub
+        payload["matter_tag"] = f".{clean_ext}_{clean_sub.lower()}"
     raw = sign_payload(payload)
     # Trailing checksum sits inside canonical JSON
     checksum = raw[-66:-2].decode("ascii")
@@ -51,11 +60,13 @@ def make_matter_record(
     rng: random.Random,
     trapped_energy: int = 0,
     source_id: str = "",
+    subtype: str = "",
     pos_x: float | None = None,
     pos_y: float | None = None,
 ) -> tuple[EntityRecord, bytes]:
-    """Instantiate an EntityRecord for .food, .dung, .pher, .virx, or inert waste. # [ALIFE-T008]"""
+    """Instantiate an EntityRecord for .food_<subtypes>, .dung, .pher, .virx, or substrates. # [ALIFE-V3-MATTER]"""
     clean_ext = validate_extension(ext)
+    clean_sub = _clean_subtype(subtype)
     is_inert = 0 if clean_ext in CORE_EXTENSIONS else 1
 
     ttl_map = {
@@ -72,7 +83,7 @@ def make_matter_record(
     )
     expires_tick = (tick + ttl) if ttl > 0 else 0
     eid = cache.next_entity_id(clean_ext.upper()[0])
-    filename = f"{tick}_{eid}.{clean_ext}"
+    filename = f"{tick}_{eid}_{clean_sub}.{clean_ext}" if clean_sub else f"{tick}_{eid}.{clean_ext}"
     payload, raw, checksum = create_matter_payload(
         entity_id=eid,
         ext=clean_ext,
@@ -82,6 +93,7 @@ def make_matter_record(
         durability=durability,
         trapped_energy=int(trapped_energy),
         source_id=source_id,
+        subtype=clean_sub,
     )
     px = round(pos_x if pos_x is not None else rng.uniform(0.12, 0.88), 4)
     py = round(pos_y if pos_y is not None else rng.uniform(0.12, 0.88), 4)
@@ -110,6 +122,7 @@ def make_matter_record(
         checksum=checksum,
         pos_x=px,
         pos_y=py,
+        subtype=clean_sub,
         disk_dirty=False,
     )
     return rec, raw

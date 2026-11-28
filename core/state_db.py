@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS entities (
     dna_json TEXT,
     checksum TEXT,
     pos_x REAL NOT NULL DEFAULT 0.5,
-    pos_y REAL NOT NULL DEFAULT 0.5
+    pos_y REAL NOT NULL DEFAULT 0.5,
+    subtype TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS metrics_history (
     tick INTEGER PRIMARY KEY,
@@ -81,7 +82,9 @@ CREATE TABLE IF NOT EXISTS species_registry (
     population INTEGER NOT NULL DEFAULT 0,
     peak_population INTEGER NOT NULL DEFAULT 0,
     sample_dna_json TEXT NOT NULL,
-    diet_role TEXT NOT NULL
+    diet_role TEXT NOT NULL,
+    fitness_score INTEGER NOT NULL DEFAULT 0,
+    evo_tag TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS fossils (
     fossil_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +96,25 @@ CREATE TABLE IF NOT EXISTS fossils (
     peak_population INTEGER NOT NULL,
     cause TEXT NOT NULL,
     sample_dna_json TEXT NOT NULL,
-    svg_markup TEXT NOT NULL
+    svg_markup TEXT NOT NULL,
+    fitness_score INTEGER NOT NULL DEFAULT 0,
+    diet_role TEXT NOT NULL DEFAULT 'herbivore',
+    evo_tag TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS elite_hall (
+    species_hash TEXT PRIMARY KEY,
+    species_name TEXT NOT NULL,
+    diet_role TEXT NOT NULL,
+    evo_tag TEXT NOT NULL DEFAULT '',
+    fitness_score INTEGER NOT NULL DEFAULT 0,
+    generation_streak INTEGER NOT NULL DEFAULT 1,
+    peak_population INTEGER NOT NULL DEFAULT 1,
+    lifespan_ticks INTEGER NOT NULL DEFAULT 0,
+    extinct_tick INTEGER NOT NULL DEFAULT 0,
+    revival_count INTEGER NOT NULL DEFAULT 0,
+    last_revived_tick INTEGER NOT NULL DEFAULT -1000,
+    sample_dna_json TEXT NOT NULL,
+    svg_markup TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS god_commands (
     cmd_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,7 +139,7 @@ CREATE TABLE IF NOT EXISTS event_timeline (
 );
 CREATE INDEX IF NOT EXISTS idx_events_tick ON event_timeline(tick DESC);
 CREATE INDEX IF NOT EXISTS idx_entities_folder ON entities(folder_id);
-CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead);
+CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead, entity_id, ext, folder_id, energy, is_inert, species_hash, pos_x, pos_y);
 CREATE INDEX IF NOT EXISTS idx_entities_species ON entities(species_hash);
 CREATE INDEX IF NOT EXISTS idx_species_last ON species_registry(last_seen_tick);
 CREATE INDEX IF NOT EXISTS idx_god_status ON god_commands(status);
@@ -166,11 +187,13 @@ class EntityRecord:
     checksum: str
     pos_x: float = 0.5
     pos_y: float = 0.5
+    subtype: str = ""
     dna_cache: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     disk_dirty: bool = field(default=False, repr=False, compare=False)
     in_db: bool = field(default=False, repr=False, compare=False)
     struct_dirty: bool = field(default=True, repr=False, compare=False)
     diet_role: str = field(default="", repr=False, compare=False)
+    last_diet_tag: str = field(default="", repr=False, compare=False)
 
     def get_dna(self) -> dict[str, Any]:
         if self.dna_cache is None and self.dna_json:
@@ -185,10 +208,13 @@ class EntityRecord:
         self.disk_dirty = True
 
 
-def generate_cell_filename(tick: int, parent_m: str, parent_f: str, queue_index: int) -> str:
-    """O(1) collision-free cell naming: [Tick]_[ID_Me]_[ID_Bo]_[Queue_Index].cell. # [ALIFE-T006]"""
-    pm = "".join(ch for ch in (parent_m or "ADAM") if ch.isalnum() or ch == "_")[:16] or "ADAM"
-    pf = "".join(ch for ch in (parent_f or "EVE") if ch.isalnum() or ch == "_")[:16] or "EVE"
+def generate_cell_filename(tick: int, parent_m: str, parent_f: str, queue_index: int, evo_tag: str = "") -> str:
+    """O(1) collision-free cell naming with optional evolutionary suffix tag. # [ALIFE-V3-MATTER]"""
+    pm = "".join(ch for ch in (parent_m or "ADAM") if ch.isalnum() or ch == "_")[:10] or "ADAM"
+    pf = "".join(ch for ch in (parent_f or "EVE") if ch.isalnum() or ch == "_")[:10] or "EVE"
+    tag = "".join(ch for ch in (evo_tag or "").upper() if ch.isalnum() or ch == "_")[:10]
+    if tag:
+        return f"{int(tick)}_{pm}_{pf}_{int(queue_index)}_{tag}.cell"
     return f"{int(tick)}_{pm}_{pf}_{int(queue_index)}.cell"
 
 
@@ -212,6 +238,7 @@ class WorldMemoryCache:
         self.deleted_entities: set[str] = set()
         self.dirty_species: set[str] = set()
         self.pending_fossils: list[dict[str, Any]] = []
+        self.pending_elites: list[dict[str, Any]] = []
         self.pending_metrics: list[tuple[Any, ...]] = []
         self.pending_events: list[tuple[int, float, str, str, str, str]] = []
         self.pending_meta: dict[str, str] = {}
@@ -350,13 +377,34 @@ class StateDB:
             self.conn.execute("ALTER TABLE folders ADD COLUMN created_tick INTEGER NOT NULL DEFAULT 0")
         if "dug_by_species" not in cols:
             self.conn.execute("ALTER TABLE folders ADD COLUMN dug_by_species TEXT NOT NULL DEFAULT 'GENESIS'")
+        ecols = {row["name"] for row in self.conn.execute("PRAGMA table_info(entities)").fetchall()}
+        if "subtype" not in ecols:
+            self.conn.execute("ALTER TABLE entities ADD COLUMN subtype TEXT NOT NULL DEFAULT ''")
+        idx_cols = {row["name"] for row in self.conn.execute("PRAGMA index_info(idx_entities_dead)").fetchall()}
+        if "folder_id" not in idx_cols:
+            self.conn.execute("DROP INDEX IF EXISTS idx_entities_dead")
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead, entity_id, ext, folder_id, energy, is_inert, species_hash, pos_x, pos_y)"
+            )
+        scols = {row["name"] for row in self.conn.execute("PRAGMA table_info(species_registry)").fetchall()}
+        if "fitness_score" not in scols:
+            self.conn.execute("ALTER TABLE species_registry ADD COLUMN fitness_score INTEGER NOT NULL DEFAULT 0")
+        if "evo_tag" not in scols:
+            self.conn.execute("ALTER TABLE species_registry ADD COLUMN evo_tag TEXT NOT NULL DEFAULT ''")
+        fcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(fossils)").fetchall()}
+        if "fitness_score" not in fcols:
+            self.conn.execute("ALTER TABLE fossils ADD COLUMN fitness_score INTEGER NOT NULL DEFAULT 0")
+        if "diet_role" not in fcols:
+            self.conn.execute("ALTER TABLE fossils ADD COLUMN diet_role TEXT NOT NULL DEFAULT 'herbivore'")
+        if "evo_tag" not in fcols:
+            self.conn.execute("ALTER TABLE fossils ADD COLUMN evo_tag TEXT NOT NULL DEFAULT ''")
 
     def reset_all_tables(self) -> None:
         """Atomically wipe universe state tables for RESET_UNIVERSE while preserving god_commands. # [ALIFE-V2-T012]"""
         cur = self.conn.cursor()
         try:
             cur.execute("BEGIN IMMEDIATE;")
-            for tbl in ("entities", "folders", "metrics_history", "species_registry", "fossils", "simulation_meta", "event_timeline"):
+            for tbl in ("entities", "folders", "metrics_history", "species_registry", "fossils", "elite_hall", "simulation_meta", "event_timeline"):
                 cur.execute(f"DELETE FROM {tbl}")
             self.conn.commit()
         except Exception:
@@ -408,8 +456,8 @@ class StateDB:
                     entity_id, filename, ext, folder_id, rel_path, energy, trapped_energy,
                     ttl, expires_tick, durability, is_dead, is_inert, species_hash,
                     parent_m, parent_f, generation, created_tick, updated_tick,
-                    bmr, infected_until_tick, dna_json, checksum, pos_x, pos_y
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    bmr, infected_until_tick, dna_json, checksum, pos_x, pos_y, subtype
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 inserts,
             )
@@ -426,6 +474,58 @@ class StateDB:
         for ent in flushed_ents:
             ent.in_db = True
             ent.struct_dirty = False
+
+    def _flush_species_fossils_elites(self, cur: sqlite3.Cursor, cache: WorldMemoryCache) -> None:
+        if cache.dirty_species:
+            cur.executemany(
+                """
+                INSERT OR REPLACE INTO species_registry (
+                    species_hash, name, parent_species_hash, first_tick, last_seen_tick,
+                    generation_streak, is_confirmed, population, peak_population,
+                    sample_dna_json, diet_role, fitness_score, evo_tag
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [self._species_tuple(cache.species[sh]) for sh in cache.dirty_species if sh in cache.species],
+            )
+        if cache.pending_fossils:
+            cur.executemany(
+                """
+                INSERT INTO fossils (
+                    species_hash, species_name, parent_species_hash, first_tick,
+                    extinct_tick, peak_population, cause, sample_dna_json, svg_markup,
+                    fitness_score, diet_role, evo_tag
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        f["species_hash"], f["species_name"], f.get("parent_species_hash"),
+                        int(f["first_tick"]), int(f["extinct_tick"]), int(f["peak_population"]),
+                        f["cause"], f["sample_dna_json"], f["svg_markup"],
+                        int(f.get("fitness_score", 0)), str(f.get("diet_role", "herbivore")), str(f.get("evo_tag", "")),
+                    )
+                    for f in cache.pending_fossils
+                ],
+            )
+        if cache.pending_elites:
+            cur.executemany(
+                """
+                INSERT OR REPLACE INTO elite_hall (
+                    species_hash, species_name, diet_role, evo_tag, fitness_score,
+                    generation_streak, peak_population, lifespan_ticks, extinct_tick,
+                    revival_count, last_revived_tick, sample_dna_json, svg_markup
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        el["species_hash"], el["species_name"], el["diet_role"], el.get("evo_tag", ""),
+                        int(el.get("fitness_score", 0)), int(el.get("generation_streak", 1)),
+                        int(el.get("peak_population", 1)), int(el.get("lifespan_ticks", 0)),
+                        int(el.get("extinct_tick", 0)), int(el.get("revival_count", 0)),
+                        int(el.get("last_revived_tick", -1000)), el["sample_dna_json"], el.get("svg_markup", ""),
+                    )
+                    for el in cache.pending_elites
+                ],
+            )
 
     def flush_cache(self, cache: WorldMemoryCache) -> None:
         """Persist all dirty cache deltas to SQLite in 1 atomic transaction. # [ALIFE-T006]"""
@@ -445,34 +545,7 @@ class StateDB:
                     """,
                     [self._folder_tuple(cache.folders[fid]) for fid in cache.dirty_folders if fid in cache.folders],
                 )
-            if cache.dirty_species:
-                cur.executemany(
-                    """
-                    INSERT OR REPLACE INTO species_registry (
-                        species_hash, name, parent_species_hash, first_tick, last_seen_tick,
-                        generation_streak, is_confirmed, population, peak_population,
-                        sample_dna_json, diet_role
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [self._species_tuple(cache.species[sh]) for sh in cache.dirty_species if sh in cache.species],
-                )
-            if cache.pending_fossils:
-                cur.executemany(
-                    """
-                    INSERT INTO fossils (
-                        species_hash, species_name, parent_species_hash, first_tick,
-                        extinct_tick, peak_population, cause, sample_dna_json, svg_markup
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            f["species_hash"], f["species_name"], f.get("parent_species_hash"),
-                            int(f["first_tick"]), int(f["extinct_tick"]), int(f["peak_population"]),
-                            f["cause"], f["sample_dna_json"], f["svg_markup"],
-                        )
-                        for f in cache.pending_fossils
-                    ],
-                )
+            self._flush_species_fossils_elites(cur, cache)
             if cache.pending_metrics:
                 cur.executemany(
                     """
@@ -504,6 +577,7 @@ class StateDB:
         cache.dirty_folders.clear()
         cache.dirty_species.clear()
         cache.pending_fossils.clear()
+        cache.pending_elites.clear()
         cache.pending_metrics.clear()
         cache.pending_events.clear()
         cache.pending_meta.clear()
@@ -516,7 +590,7 @@ class StateDB:
             int(e.durability), int(e.is_dead), int(e.is_inert), e.species_hash,
             e.parent_m, e.parent_f, int(e.generation), int(e.created_tick), int(e.updated_tick),
             int(e.bmr), int(e.infected_until_tick), e.dna_json, e.checksum,
-            float(e.pos_x), float(e.pos_y),
+            float(e.pos_x), float(e.pos_y), str(e.subtype or ""),
         )
 
     @staticmethod
@@ -534,6 +608,7 @@ class StateDB:
             int(s["first_tick"]), int(s["last_seen_tick"]), int(s.get("generation_streak", 1)),
             int(s.get("is_confirmed", 0)), int(s.get("population", 0)), int(s.get("peak_population", 0)),
             s["sample_dna_json"], s.get("diet_role", "herbivore"),
+            int(s.get("fitness_score", 0)), str(s.get("evo_tag", "")),
         )
 
     def load_into_cache(self, cache: WorldMemoryCache) -> dict[str, str]:
@@ -559,6 +634,7 @@ class StateDB:
 
         max_seq = 0
         for row in self.conn.execute("SELECT * FROM entities"):
+            rkeys = row.keys()
             ent = EntityRecord(
                 entity_id=row["entity_id"],
                 filename=row["filename"],
@@ -584,6 +660,7 @@ class StateDB:
                 checksum=row["checksum"] or "",
                 pos_x=float(row["pos_x"]),
                 pos_y=float(row["pos_y"]),
+                subtype=str(row["subtype"] or "") if "subtype" in rkeys else "",
                 in_db=True,
                 struct_dirty=False,
             )

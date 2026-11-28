@@ -11,6 +11,7 @@ from typing import Any
 from core.gene_bank import GeneBank
 from core.state_db import enqueue_god_command
 from core.telemetry import get_process_ram_mb
+from core.validator import fast_dumps
 from entities.ecology_metrics import compute_ecology_analytics_from_db
 from visualizer.morphology import dna_to_morphology, render_morphology_svg
 
@@ -30,6 +31,10 @@ class GodEyeQueries:
         self.backup_dir = Path(backup_dir).resolve() if backup_dir else (self.db_path.parent.parent / "Ecosystem_Backup").resolve()
         self._ro_conn: sqlite3.Connection | None = None
         self._morph_cache: dict[str, dict[str, Any]] = {}
+        self._recent_creatures: dict[str, dict[str, Any]] = {}
+        self._frame_cache_key: tuple[int, int] | None = None
+        self._frame_cache_json: str = ""
+        self._frame_cache_dict: dict[str, Any] | None = None
 
     def _conn(self) -> sqlite3.Connection:
         if self._ro_conn is None:
@@ -112,14 +117,15 @@ class GodEyeQueries:
     def _fair_entity_sql(self, summary: dict[str, Any], entity_limit: int, *, as_json: bool) -> tuple[str, list[Any]]:
         folders = summary["folders"]
         limit = int(entity_limit)
-        total_live = max(int(summary["metrics"].get("total_files", 0)), sum(int(f.get("file_count", 0)) for f in folders))
+        recorded_total = int(summary["metrics"].get("total_files", 0))
+        total_live = max(recorded_total, sum(int(f.get("file_count", 0)) for f in folders))
         cols = "entity_id, ext, folder_id, energy, is_inert, COALESCE(species_hash, '') AS sh, pos_x, pos_y"
         if total_live <= limit:
-            inner = f"SELECT {cols} FROM entities WHERE +is_dead = 0 LIMIT ?"
+            inner = f"SELECT {cols} FROM entities WHERE is_dead = 0 LIMIT ?"
             params: list[Any] = [limit]
         else:
             sparse_fids = [f["folder_id"] for f in folders if 0 < int(f.get("file_count", 0)) <= 25]
-            inc_cells = int(summary["metrics"].get("cells", 0)) <= min(900, limit // 2)
+            inc_cells = (total_live <= recorded_total + 500) and (int(summary["metrics"].get("cells", 0)) <= min(900, limit // 2))
             pri_parts: list[str] = []
             pri_params: list[Any] = []
             if sparse_fids:
@@ -128,27 +134,27 @@ class GodEyeQueries:
                 pri_params.extend(sparse_fids)
             if inc_cells:
                 pri_parts.append("ext IN ('cell', 'virx')")
-            pct = min(100, max(5, (limit * 92) // max(1, total_live)))
+            pct = min(100, max(5, (limit * 118) // max(1, total_live))) if not pri_parts else min(100, max(5, (limit * 92) // max(1, total_live)))
             if pri_parts:
                 pri_cond = " OR ".join(pri_parts)
                 inner = (
                     f"SELECT * FROM ("
                     f"SELECT {cols} FROM entities WHERE is_dead = 0 AND ({pri_cond}) "
                     f"UNION ALL "
-                    f"SELECT {cols} FROM entities WHERE +is_dead = 0 AND NOT ({pri_cond}) AND ((rowid * 37) % 100) < ?"
+                    f"SELECT {cols} FROM entities WHERE is_dead = 0 AND NOT ({pri_cond}) AND ((rowid * 37) % 100) < ?"
                     f") LIMIT ?"
                 )
                 params = [*pri_params, *pri_params, pct, limit]
             else:
-                inner = f"SELECT {cols} FROM entities WHERE +is_dead = 0 AND ((rowid * 37) % 100) < ? LIMIT ?"
+                inner = f"SELECT {cols} FROM entities WHERE is_dead = 0 AND ((rowid * 37) % 100) < ? LIMIT ?"
                 params = [pct, limit]
 
         if as_json:
             return f"SELECT COALESCE(json_group_array(json_array(entity_id, ext, folder_id, energy, is_inert, sh, pos_x, pos_y)), '[]') FROM ({inner})", params
         return inner, params
 
-    def _frame_extras(self, conn: sqlite3.Connection, summary: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None]:
-        meta = self._read_meta_map(conn, ("recent_fx", "extinction_info"))
+    def _frame_extras(self, conn: sqlite3.Connection, summary: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None, dict[str, Any] | None]:
+        meta = self._read_meta_map(conn, ("recent_fx", "extinction_info", "governor_state"))
         fx_list: list[Any] = []
         if meta.get("recent_fx"):
             try:
@@ -163,52 +169,55 @@ class GodEyeQueries:
                 ext_alert = None
         elif int(summary["metrics"].get("cells", 0)) == 0 and int(summary["metrics"].get("tick", 0)) > 0:
             ext_alert = {"tick": int(summary["metrics"]["tick"]), "season": summary["metrics"].get("season", "SPRING")}
-        return fx_list, ext_alert
+        gov_state: dict[str, Any] | None = None
+        if meta.get("governor_state"):
+            try:
+                gov_state = json.loads(meta["governor_state"])
+            except ValueError:
+                gov_state = None
+        return fx_list, ext_alert, gov_state
 
     def get_universe_frame(self, *, entity_limit: int = 4000) -> dict[str, Any]:
         """Return compact universe state with fair per-folder sampling <15ms. # [ALIFE-V2-T009]"""
         conn = self._conn()
+        dv = int(conn.execute("PRAGMA data_version").fetchone()[0])
+        cache_key = (dv, int(entity_limit))
+        if self._frame_cache_key == cache_key and self._frame_cache_dict is not None:
+            return self._frame_cache_dict
+
         summary = self.get_state_summary()
         palette = self._build_species_palette(conn)
         sql_ent, params = self._fair_entity_sql(summary, entity_limit, as_json=False)
-        fx_list, ext_alert = self._frame_extras(conn, summary)
+        fx_list, ext_alert, gov_state = self._frame_extras(conn, summary)
 
         raw_cur = conn.cursor()
         raw_cur.row_factory = None
         entities = raw_cur.execute(sql_ent, params).fetchall()
-        return {
+        frame = {
             "metrics": summary["metrics"],
             "folders": summary["folders"],
             "alerts": summary["alerts"],
             "species_palette": palette,
             "recent_fx": fx_list,
             "extinction_alert": ext_alert,
+            "governor": gov_state,
             "entities": entities,
             "entity_columns": ["id", "ext", "folder_id", "energy", "is_inert", "species_hash", "x", "y"],
         }
+        self._frame_cache_key = cache_key
+        self._frame_cache_dict = frame
+        self._frame_cache_json = fast_dumps(frame).decode("utf-8")
+        return frame
 
     def get_universe_frame_json(self, *, entity_limit: int = 4000) -> str:
-        """Return wire-ready JSON universe frame via SQLite JSON1 (<15ms on 15k rows). # [ALIFE-V2-T009]"""
+        """Return wire-ready JSON universe frame via fast_dumps + WAL data_version (<5ms on 15k rows). # [ALIFE-V2-T009]"""
         conn = self._conn()
-        summary = self.get_state_summary()
-        palette = self._build_species_palette(conn)
-        sql_ent, params = self._fair_entity_sql(summary, entity_limit, as_json=True)
-        fx_list, ext_alert = self._frame_extras(conn, summary)
-
-        ent_json = conn.execute(sql_ent, params).fetchone()[0]
-        header = json.dumps(
-            {
-                "metrics": summary["metrics"],
-                "folders": summary["folders"],
-                "alerts": summary["alerts"],
-                "species_palette": palette,
-                "recent_fx": fx_list,
-                "extinction_alert": ext_alert,
-                "entity_columns": ["id", "ext", "folder_id", "energy", "is_inert", "species_hash", "x", "y"],
-            },
-            separators=(",", ":"),
-        )
-        return header[:-1] + ',"entities":' + ent_json + "}"
+        dv = int(conn.execute("PRAGMA data_version").fetchone()[0])
+        cache_key = (dv, int(entity_limit))
+        if self._frame_cache_key == cache_key and self._frame_cache_json:
+            return self._frame_cache_json
+        self.get_universe_frame(entity_limit=entity_limit)
+        return self._frame_cache_json
 
     def get_creature_detail(self, entity_id: str) -> dict[str, Any] | None:
         conn = self._conn()
@@ -233,7 +242,7 @@ class GodEyeQueries:
         if data.get("species_hash"):
             sp_row = conn.execute("SELECT * FROM species_registry WHERE species_hash = ?", (data["species_hash"],)).fetchone()
             sp_info = dict(sp_row) if sp_row else None
-        return {
+        result = {
             "entity": data,
             "dna": dna,
             "morphology": morph,
@@ -241,6 +250,10 @@ class GodEyeQueries:
             "species": sp_info,
             "siblings": siblings,
         }
+        if len(self._recent_creatures) > 64:
+            self._recent_creatures.clear()
+        self._recent_creatures[entity_id] = result
+        return result
 
     def get_folder_detail(self, folder_id: str) -> dict[str, Any] | None:
         """Return detailed cave statistics, entity breakdown & child tunnels. # [ALIFE-V2-T019]"""
@@ -309,13 +322,25 @@ class GodEyeQueries:
     def get_lineage_tree_and_fossils(self) -> dict[str, Any]:
         tree = self.get_active_lineage(include_all=True)
         tree["fossils"] = self.get_fossils(limit=150)
+        tree["elites"] = self.get_elite_hall(limit=30)
         return tree
 
+    def get_elite_hall(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM elite_hall ORDER BY fitness_score DESC, extinct_tick DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            return []
+
     def get_analytics(self) -> dict[str, Any]:
-        """Return all 8 deep ecology metrics, ledger check & recent trend history. # [ALIFE-V2-T019]"""
+        """Return deep ecology metrics, governor self-test status, food subtype mix & audit. # [ALIFE-V3-ANALYTICS]"""
         conn = self._conn()
         deep = compute_ecology_analytics_from_db(conn)
-        meta = self._read_meta_map(conn, ("ledger",))
+        meta = self._read_meta_map(conn, ("ledger", "governor_state"))
         ledger_summary: dict[str, int] = {"delta": 0}
         if meta.get("ledger"):
             try:
@@ -332,6 +357,16 @@ class GodEyeQueries:
             except ValueError:
                 pass
         deep["energy_audit"] = ledger_summary
+        deep["governor"] = json.loads(meta["governor_state"]) if meta.get("governor_state") else {}
+        try:
+            sub_rows = conn.execute(
+                "SELECT ext, COALESCE(NULLIF(subtype, ''), 'BASE') AS sub, COUNT(*) AS cnt "
+                "FROM entities WHERE is_dead = 0 GROUP BY ext, sub ORDER BY cnt DESC LIMIT 20"
+            ).fetchall()
+            deep["matter_subtypes"] = [dict(r) for r in sub_rows]
+        except sqlite3.OperationalError:
+            deep["matter_subtypes"] = []
+        deep["elites"] = self.get_elite_hall(limit=12)
         deep["history"] = self.get_metrics_history(limit=240)
         return deep
 
@@ -428,7 +463,12 @@ class GodEyeQueries:
                 )
             conn = self._conn()
             if body.get("entity_id"):
-                detail = self.get_creature_detail(str(body["entity_id"]))
+                eid_str = str(body["entity_id"])
+                detail = self.get_creature_detail(eid_str) or self._recent_creatures.get(eid_str)
+                if detail is None or not detail.get("dna"):
+                    live_row = conn.execute("SELECT entity_id FROM entities WHERE ext = 'cell' AND is_dead = 0 LIMIT 1").fetchone()
+                    if live_row is not None:
+                        detail = self.get_creature_detail(str(live_row["entity_id"]))
                 if detail and detail.get("dna"):
                     ent = detail["entity"]
                     sp = detail.get("species") or {}

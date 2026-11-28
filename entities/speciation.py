@@ -1,4 +1,4 @@
-"""Vector Distance Speciation (>=3 generations) and Automated Fossil Museum. # [ALIFE-T026]"""
+"""Vector Distance Speciation (>=3 gen), Evolutionary Fitness Scoring & Elite Hall. # [ALIFE-V3-ELITE]"""
 
 from __future__ import annotations
 
@@ -9,12 +9,40 @@ from core.config import Settings
 from core.engine import SimulationEngine
 from core.state_db import EntityRecord
 from core.validator import fast_loads
-from entities.creature import classify_diet_role
+from entities.creature import classify_diet_role, derive_evo_tag, normalize_traits
 from visualizer.morphology import render_morphology_svg
 
 
 NAME_PREFIXES = ("Alpha", "Cinder", "Nova", "Void", "Aegis", "Helios", "Prism", "Kestrel", "Vortex", "Nautilus")
 ROLE_TITLES = {"herbivore": "Grazer", "predator": "Stalker", "scavenger": "Purifier"}
+
+
+def compute_species_fitness(rec: dict[str, Any], dna: dict[str, Any], current_tick: int) -> int:
+    """Compute evolutionary fitness score (0-1000+) from lifespan, generations, peak pop, efficiency & traits. # [ALIFE-V3-ELITE]"""
+    first_t = int(rec.get("first_tick", current_tick))
+    last_t = max(first_t, int(rec.get("last_seen_tick", current_tick)))
+    lifespan = max(1, last_t - first_t)
+    streak = max(1, int(rec.get("generation_streak", 1)))
+    peak_pop = max(1, int(rec.get("peak_population", 1)))
+    traits = normalize_traits(dna.get("traits"))
+    eff_pct = int(dna.get("efficiency_pct", 50))
+    brain = dna.get("brain") or []
+
+    score = 0
+    score += min(280, lifespan // 3)
+    score += min(240, streak * 18)
+    score += min(220, peak_pop * 7)
+    score += len(traits) * 35 + sum(traits.values()) * 14
+    score += eff_pct // 2
+    if "DIG" in brain:
+        score += 24
+    if dna.get("toxic_hash"):
+        score += 18
+    if int(rec.get("is_confirmed", 0)):
+        score += 35
+    else:
+        score = max(10, score - 35)
+    return max(10, score)
 
 
 def dna_to_vector(dna: dict[str, Any]) -> tuple[float, ...]:
@@ -86,6 +114,7 @@ class SpeciationTracker:
             sample = samples[sh]
             dna = sample.get_dna()
             gen_span = self._max_gen_seen[sh] - self._min_gen_seen[sh] + 1
+            evo_tag = derive_evo_tag(dna)
             rec = engine.cache.species.get(sh)
             if rec is None:
                 role = classify_diet_role(list(dna.get("digest", [".food"])))
@@ -93,7 +122,7 @@ class SpeciationTracker:
                 is_founder = sample.generation == 0
                 confirmed = 1 if (is_founder or gen_span >= 3) else 0
                 name = self._next_species_name(dna)[0] if confirmed else f"Proto-{sh[3:7]}"
-                engine.cache.species[sh] = {
+                rec = {
                     "species_hash": sh,
                     "name": name,
                     "parent_species_hash": parent_sh,
@@ -105,12 +134,19 @@ class SpeciationTracker:
                     "peak_population": pop,
                     "sample_dna_json": sample.dna_json,
                     "diet_role": role,
+                    "evo_tag": evo_tag,
+                    "fitness_score": 0,
                 }
+                rec["fitness_score"] = compute_species_fitness(rec, dna, tick)
+                engine.cache.species[sh] = rec
+                if confirmed and sh in self._archived_fossils:
+                    self._archived_fossils.discard(sh)
             else:
                 rec["last_seen_tick"] = tick
                 rec["population"] = pop
                 rec["peak_population"] = max(int(rec["peak_population"]), pop)
                 rec["generation_streak"] = max(int(rec["generation_streak"]), gen_span)
+                rec["evo_tag"] = evo_tag
                 if not rec["is_confirmed"] and rec["generation_streak"] >= 3:
                     rec["is_confirmed"] = 1
                     rec["name"], rec["diet_role"] = self._next_species_name(dna)
@@ -118,8 +154,11 @@ class SpeciationTracker:
                         tick,
                         "SPECIES",
                         "INFO",
-                        f"Hình thành loài mới: {rec['name']} ({rec['diet_role']})",
+                        f"Hình thành loài mới: {rec['name']} [{evo_tag}] ({rec['diet_role']})",
                     )
+                rec["fitness_score"] = compute_species_fitness(rec, dna, tick)
+                if sh in self._archived_fossils:
+                    self._archived_fossils.discard(sh)
             engine.cache.dirty_species.add(sh)
 
         confirmed_alive = 0
@@ -138,13 +177,17 @@ class SpeciationTracker:
     def _archive_fossil(self, engine: SimulationEngine, rec: dict[str, Any], tick: int, *, cause: str) -> None:
         self._archived_fossils.add(rec["species_hash"])
         dna = fast_loads(rec["sample_dna_json"])
+        fitness = compute_species_fitness(rec, dna, tick)
+        rec["fitness_score"] = fitness
+        evo_tag = rec.get("evo_tag") or derive_evo_tag(dna)
+        role = rec.get("diet_role") or classify_diet_role(list(dna.get("digest", [".food"])))
         svg = render_morphology_svg(dna, species_hash=rec["species_hash"], size=96)
         cause_vi = "Kỷ Băng Hà (BMR x10)" if cause == "Ice Age" else "Tuyệt chủng tự nhiên"
         engine.cache.log_event(
             tick,
             "FOSSIL",
             "WARNING",
-            f"Loài {rec['name']} hóa thạch ({cause_vi}, đỉnh dân số {rec['peak_population']})",
+            f"Loài {rec['name']} [{evo_tag}] hóa thạch ({cause_vi}, Điểm ưu tú {fitness}, đỉnh {rec['peak_population']})",
         )
         engine.cache.pending_fossils.append(
             {
@@ -155,6 +198,26 @@ class SpeciationTracker:
                 "extinct_tick": tick,
                 "peak_population": rec["peak_population"],
                 "cause": cause,
+                "sample_dna_json": rec["sample_dna_json"],
+                "svg_markup": svg,
+                "fitness_score": fitness,
+                "diet_role": role,
+                "evo_tag": evo_tag,
+            }
+        )
+        engine.cache.pending_elites.append(
+            {
+                "species_hash": rec["species_hash"],
+                "species_name": rec["name"],
+                "diet_role": role,
+                "evo_tag": evo_tag,
+                "fitness_score": fitness,
+                "generation_streak": rec.get("generation_streak", 1),
+                "peak_population": rec.get("peak_population", 1),
+                "lifespan_ticks": max(1, int(tick) - int(rec.get("first_tick", tick))),
+                "extinct_tick": int(tick),
+                "revival_count": 0,
+                "last_revived_tick": -1000,
                 "sample_dna_json": rec["sample_dna_json"],
                 "svg_markup": svg,
             }

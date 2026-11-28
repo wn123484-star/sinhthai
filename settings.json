@@ -59,7 +59,12 @@
     "food_spawn_per_biome": 3,
     "virx_spawn_interval": 250,
     "climate_cycle_ticks": 180,
-    "auto_reseed_on_extinction": false
+    "auto_reseed_on_extinction": false,
+    "dynamic_food_enabled": true,
+    "mutant_radiation_interval": 140,
+    "self_test_window_ticks": 180,
+    "elite_revive_cooldown_ticks": 80,
+    "governor_enabled": true
   },
   "dashboard": {
     "host": "127.0.0.1",
