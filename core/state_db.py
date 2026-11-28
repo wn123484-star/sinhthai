@@ -411,6 +411,27 @@ class StateDB:
             self.conn.rollback()
             raise
 
+    def reconcile_with_cache(self, cache: WorldMemoryCache) -> tuple[int, int]:
+        """Purge any orphan/ghost rows in SQLite folders & entities not present in live WorldMemoryCache. # [ALIFE-V3-SYNC]"""
+        db_fids = {str(r[0]) for r in self.conn.execute("SELECT folder_id FROM folders").fetchall()}
+        db_eids = {str(r[0]) for r in self.conn.execute("SELECT entity_id FROM entities").fetchall()}
+        stale_fids = [(fid,) for fid in (db_fids - set(cache.folders.keys()))]
+        stale_eids = [(eid,) for eid in (db_eids - set(cache.entities.keys()))]
+        if not stale_fids and not stale_eids:
+            return 0, 0
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN IMMEDIATE;")
+            if stale_eids:
+                cur.executemany("DELETE FROM entities WHERE entity_id = ?", stale_eids)
+            if stale_fids:
+                cur.executemany("DELETE FROM folders WHERE folder_id = ?", stale_fids)
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return len(stale_fids), len(stale_eids)
+
     def _configure_pragmas(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL;")
         self.conn.execute("PRAGMA synchronous=NORMAL;")

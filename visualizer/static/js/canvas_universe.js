@@ -333,7 +333,10 @@
 
       for (const [fid, list] of byFolder.entries()) {
         const fNode = this.folderPos.get(fid);
-        if (!fNode) continue;
+        if (!fNode) {
+          for (let k = 0; k < list.length; k++) this.entityPosCache.delete(list[k][0]);
+          continue;
+        }
         const n = list.length;
         for (let k = 0; k < n; k++) {
           const [eid, ext, _fid, _e, _in, _sh, nx, ny] = list[k];

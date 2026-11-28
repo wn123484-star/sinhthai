@@ -119,12 +119,29 @@ class SimulationEngine:
             if self.warden.is_virtual:
                 self.warden.ensure_folder(rec.rel_path)
         self.biomes._folder_seq = max(self.biomes._folder_seq, max_f)
-        for ent in self.cache.entities.values():
+        ghost_ids: list[str] = []
+        for ent in list(self.cache.entities.values()):
             if ent.ext == "cell":
                 ent.diet_role = classify_diet_role(ent.get_dna().get("digest", [".food"]))
             if self.warden.is_virtual:
-                raw = self._materialize_virtual_bytes(ent)
-                self.warden.write_file(ent.rel_path, ent.filename, raw, enforce_capacity=False)
+                if ent.folder_id in self.cache.folders:
+                    raw = self._materialize_virtual_bytes(ent)
+                    self.warden.write_file(ent.rel_path, ent.filename, raw, enforce_capacity=False)
+            elif not self.warden.file_exists(ent.rel_path, ent.filename):
+                # Purge stale ghost rows left in SQLite from an older wiped workspace
+                ghost_ids.append(ent.entity_id)
+        for gid in ghost_ids:
+            self.cache.remove_entity(gid)
+        self.biomes.rescue_stranded_entities(self.cache, self.tick, serialize_cell_record)
+        actual_e = self.cache.total_universe_energy()
+        expected_e = self.ledger.audit(self.tick, actual_e).expected
+        if expected_e > actual_e:
+            self.ledger.record_tamper_evap(expected_e - actual_e)
+        elif actual_e > expected_e:
+            self.ledger.record_spawn(actual_e - expected_e)
+        self.cache.pending_meta["ledger"] = self._ledger_json()
+        self.db.flush_cache(self.cache)
+        self.db.reconcile_with_cache(self.cache)
 
     def _materialize_virtual_bytes(self, ent: EntityRecord) -> bytes:
         if ent.ext == "cell":
@@ -136,6 +153,7 @@ class SimulationEngine:
         """Reset workspace/DB and seed Adam & Eve via Spawner.genesis. # [ALIFE-V2-T006]"""
         self.extinction_logged = False
         self.warden.clear_virtual_or_disk_entities()
+        self.db.reset_all_tables()
         stats = self.spawner.genesis(self.cache, tick=0)
         self.cache.log_event(
             0,
@@ -150,6 +168,7 @@ class SimulationEngine:
         self.cache.pending_meta["extinction_info"] = ""
         self.cache.pending_meta["telemetry"] = self._build_telemetry_json(0.0, 0.0, 0.0, 0.0, 0)
         self.db.flush_cache(self.cache)
+        self.db.reconcile_with_cache(self.cache)
 
     def _build_telemetry_json(
         self,
@@ -823,14 +842,26 @@ class SimulationEngine:
     # ------------------------------------------------------------------
     def _expire_short_ttl(self, exts: tuple[str, ...]) -> int:
         removed = 0
+        phys = self.settings.physics
+        ttl_defaults = {"food": phys.ttl_food, "dung": phys.ttl_dung, "pher": phys.ttl_pher, "virx": phys.ttl_virx}
         if exts == ("pher",):
             if not self.cache.pher_ids:
                 return 0
             candidates = [self.cache.entities[eid] for eid in list(self.cache.pher_ids) if eid in self.cache.entities]
         else:
-            candidates = list(self.cache.entities.values())
+            candidates = [e for e in self.cache.entities.values() if e.ext in exts]
         for ent in candidates:
-            if ent.ext in exts and ent.expires_tick > 0 and self.tick >= ent.expires_tick:
+            if ent.expires_tick <= 0 and ent.ext in ttl_defaults:
+                ent.expires_tick = max(1, int(ent.created_tick) + int(ttl_defaults[ent.ext]))
+            unclaimed_stale = (
+                ent.ext == "food"
+                and self.tick - int(ent.created_tick) >= 55
+                and not any(
+                    eid in self.cache.live_cell_ids
+                    for eid in self.cache.folder_entities.get(ent.folder_id, ())
+                )
+            )
+            if (ent.expires_tick > 0 and self.tick >= ent.expires_tick) or unclaimed_stale:
                 if ent.energy > 0:
                     self.ledger.record_ttl_evap(ent.energy)
                 self.cache.remove_entity(ent.entity_id)
@@ -909,17 +940,22 @@ class SimulationEngine:
 
     def _run_maintenance(self, status: GuardianStatus) -> None:
         m = self.settings.maintenance
-        # Short-lived .pher (TTL=15) evaporates promptly every tick
+        # Short-lived .pher evaporates every tick; .food, .dung, .virx evaporate continuously every 5 ticks
         self._expire_short_ttl(("pher",))
+        if self.tick > 0 and self.tick % 5 == 0:
+            self._expire_short_ttl(("food", "dung", "virx"))
+        if self.tick > 0 and self.tick % 20 == 0:
+            self.biomes.rescue_stranded_entities(self.cache, self.tick, serialize_cell_record)
         self.warden.expire_buffers(self.tick)
 
         if self.tick > 0 and self.tick % m.audit_interval == 0:
-            self._expire_short_ttl(("food", "dung"))
+            self._expire_short_ttl(("food", "dung", "virx"))
             self._run_tamper_audit_5pct()
             self._run_inert_erosion()
             self.biomes.reclaim_abandoned_caves(self.cache, self.tick)
             self.biomes.decay_and_sync_pheromones(self.cache)
             self.biomes.update_wasteland_flags(self.cache)
+            self.db.reconcile_with_cache(self.cache)
 
         if self.tick > 0 and self.tick % m.disk_check_interval == 0:
             _, _, _, hib = self.guardian.check_disk_space()
@@ -953,12 +989,29 @@ class SimulationEngine:
     def _cmd_collapse_folder(self, payload: dict[str, Any]) -> None:
         target_fid = str(payload.get("folder_id", ""))
         if not target_fid:
-            cands = [f for f in self.cache.folders.values() if f.level >= 2]
+            empty_cands = [
+                f for f in self.cache.folders.values()
+                if f.level >= 2 and not any(eid in self.cache.live_cell_ids for eid in self.cache.folder_entities.get(f.folder_id, ()))
+            ]
+            cands = empty_cands or [f for f in self.cache.folders.values() if f.level >= 2]
             if cands:
                 target_fid = max(cands, key=lambda f: f.level).folder_id
         if target_fid:
             moved = self.biomes.collapse_folder(self.cache, target_fid, self.tick)
-            self.cache.log_event(self.tick, "DISASTER", "WARNING", f"Đánh sập hang {target_fid} (di tản {moved} thực thể)")
+            self.cache.log_event(self.tick, "DISASTER", "WARNING", f"Đánh sập hang {target_fid} (di tản an toàn {moved} thực thể)")
+
+    def _cmd_rescue_stranded(self, _payload: dict[str, Any]) -> None:
+        rescued = self.biomes.rescue_stranded_entities(self.cache, self.tick, serialize_cell_record)
+        reclaimed = self.biomes.reclaim_abandoned_caves(self.cache, self.tick)
+        expired = self._expire_short_ttl(("food", "dung", "virx"))
+        self.db.flush_cache(self.cache)
+        sf, se = self.db.reconcile_with_cache(self.cache)
+        self.cache.log_event(
+            self.tick,
+            "HOMEOSTASIS",
+            "INFO",
+            f"Giải cứu {rescued} cá thể kẹt, thu hồi {reclaimed} vật chất, hủy {expired} đồ thiu, dọn {sf}+{se} bóng ma DB",
+        )
 
     def _cmd_snapshot_now(self, _payload: dict[str, Any]) -> None:
         self.sync_dirty_cells_to_disk()
@@ -1108,6 +1161,7 @@ class SimulationEngine:
             "SET_CLIMATE": lambda p: self.climate.set_forced_season(str(p.get("season", "WINTER")), self.tick, int(p.get("duration", 200))),
             "TRIGGER_ICE_AGE": lambda p: (setattr(self.guardian, "forced_ice_age", bool(p.get("active", True))), self.guardian.evaluate_population(len(self.cache.entities))),
             "COLLAPSE_FOLDER": self._cmd_collapse_folder,
+            "RESCUE_STRANDED": self._cmd_rescue_stranded,
             "SNAPSHOT_NOW": self._cmd_snapshot_now,
             "RESET_UNIVERSE": self._cmd_reset_universe,
             "RESEED_GENESIS": self._cmd_reseed_genesis,

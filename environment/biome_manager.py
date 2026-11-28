@@ -169,7 +169,9 @@ class BiomeManager:
         cache.mark_folder_dirty(parent.folder_id)
 
         moved = 0
-        for ent in list(cache.folder_entity_list(folder_id)):
+        # Evacuate living .cell organisms FIRST bypassing cap so no creature is ever trapped in a collapsing cave
+        folder_ents = sorted(cache.folder_entity_list(folder_id), key=lambda e: 0 if e.ext == "cell" else 1)
+        for ent in folder_ents:
             try:
                 self.warden.move_file(
                     ent.rel_path,
@@ -177,10 +179,11 @@ class BiomeManager:
                     parent.rel_path,
                     ent.filename,
                     current_tick=current_tick,
-                    dst_count=parent.file_count,
+                    dst_count=0 if ent.ext == "cell" else parent.file_count,
                 )
-            except Exception:
-                # If even 1000-slot buffer overflows, excess entity cannot fit and is dropped safely
+            except Exception as exc:
+                if not isinstance(exc, Exception):
+                    raise
                 continue
             ent.folder_id = parent.folder_id
             ent.rel_path = parent.rel_path
@@ -188,12 +191,51 @@ class BiomeManager:
             cache.upsert_entity(ent)
             moved += 1
 
-        if not cache.folder_entity_list(folder_id):
+        if not cache.folder_entity_list(folder_id) and not any(e.folder_id == folder_id for e in cache.entities.values()):
             self.warden.prune_empty_folders(
                 [cache.folders[pid].rel_path for pid in self.protected_folder_ids if pid in cache.folders]
             )
             cache.remove_folder(folder_id)
         return moved
+
+    def rescue_stranded_entities(self, cache: WorldMemoryCache, current_tick: int, serialize_cell_fn: object | None = None) -> int:
+        """Evacuate any creature/matter whose folder_id is missing or broken into a safe L1 root cave (delta == 0). # [ALIFE-V3-RESCUE]"""
+        l1_roots = [f for f in cache.folders.values() if f.parent_id is None]
+        if not l1_roots:
+            return 0
+        for rec in list(cache.folders.values()):
+            if rec.parent_id is not None and rec.parent_id not in cache.folders:
+                fallback = next((r for r in l1_roots if r.biome == rec.biome), l1_roots[0])
+                rec.parent_id = fallback.folder_id
+                cache.mark_folder_dirty(rec.folder_id)
+
+        rescued = 0
+        for idx, ent in enumerate(list(cache.entities.values())):
+            if ent.folder_id in cache.folders:
+                continue
+            dst = min(l1_roots, key=lambda f: f.file_count)
+            old_rel = ent.rel_path
+            moved_ok = False
+            if old_rel and self.warden.file_exists(old_rel, ent.filename):
+                try:
+                    self.warden.move_file(old_rel, ent.filename, dst.rel_path, ent.filename, current_tick=current_tick, dst_count=0)
+                    moved_ok = True
+                except Exception as exc:
+                    if not isinstance(exc, Exception):
+                        raise
+            if not moved_ok and ent.ext == "cell" and callable(serialize_cell_fn):
+                raw, _ = serialize_cell_fn(ent)
+                self.warden.write_file(dst.rel_path, ent.filename, raw, current_tick=current_tick, enforce_capacity=False)
+                moved_ok = True
+            if moved_ok:
+                ent.folder_id = dst.folder_id
+                ent.rel_path = dst.rel_path
+                ent.pos_x = round(0.25 + (idx % 7) * 0.08, 4)
+                ent.pos_y = round(0.25 + ((idx // 7) % 7) * 0.08, 4)
+                ent.updated_tick = current_tick
+                cache.upsert_entity(ent)
+                rescued += 1
+        return rescued
 
     def update_wasteland_flags(self, cache: WorldMemoryCache) -> None:
         cap = self.settings.folder_capacity
@@ -257,15 +299,18 @@ class BiomeManager:
         return reclaimed
 
     def prune_empty(self, cache: WorldMemoryCache) -> list[str]:
-        """Prune empty folders L5->L1 from both cache and Warden. # [ALIFE-T015]"""
+        """Prune empty folders L5->L1 from both cache and Warden, strictly protecting occupied caves. # [ALIFE-T015]"""
+        occupied_fids = {e.folder_id for e in cache.entities.values() if not e.is_dead}
         protected_paths = [
-            cache.folders[pid].rel_path for pid in self.protected_folder_ids if pid in cache.folders
+            cache.folders[pid].rel_path
+            for pid in (self.protected_folder_ids | occupied_fids)
+            if pid in cache.folders
         ]
         self.warden.prune_empty_folders(protected_paths)
         removed: list[str] = []
         ordered = sorted(cache.folders.values(), key=lambda f: (-f.level, f.folder_id))
         for rec in ordered:
-            if rec.folder_id in self.protected_folder_ids:
+            if rec.folder_id in self.protected_folder_ids or rec.folder_id in occupied_fids:
                 continue
             has_ents = bool(cache.folder_entities.get(rec.folder_id))
             has_children = any(other.parent_id == rec.folder_id for other in cache.folders.values())
