@@ -23,7 +23,7 @@ VALID_BRAIN_OPS = (
     "RANDOM_WALK",
 )
 
-VISION_BMR_COST = {0: 0, 1: 1, 2: 3, 3: 6}
+VISION_BMR_COST = {0: 0, 1: 1, 2: 2, 3: 4}
 TRAIT_LIMITS: dict[str, int] = {
     "armor": 3,
     "ferocity": 3,
@@ -115,22 +115,15 @@ def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
     digest = list(dna.get("digest", []))
     toxic_cost = 1 if dna.get("toxic_hash") else 0
     traits = normalize_traits(dna.get("traits"))
-    trait_cost = (
-        traits.get("armor", 0) // 2
-        + traits.get("ferocity", 0) // 2
-        + traits.get("antitoxin", 0) // 2
-        + (traits.get("chemosynthesis", 0) // 2)
-        + (traits.get("cold_resist", 0) // 2)
-        + (traits.get("keen_sense", 0) // 2)
-    )
+    trait_cost = sum(traits.values()) // 3
 
     logical_len = len(fast_dumps(dna, sort_keys=True))
-    complexity_cost = logical_len // 150
-    brain_cost = len(brain) // 3
+    complexity_cost = logical_len // 220
+    brain_cost = len(brain) // 4
     ap_cost = (max_ap - 1) // 2
-    eff_cost = max(0, (eff_pct - 20) // 20)
-    digest_cost = max(0, len(digest) - 1)
-    vision_cost = min(4, VISION_BMR_COST.get(vision, 4)) if "cell" in [d.lstrip(".") for d in digest] else VISION_BMR_COST.get(vision, 6)
+    eff_cost = max(0, (eff_pct - 30) // 25)
+    digest_cost = max(0, (len(digest) - 1) // 2)
+    vision_cost = min(3, VISION_BMR_COST.get(vision, 3)) if "cell" in [d.lstrip(".") for d in digest] else VISION_BMR_COST.get(vision, 4)
 
     total = int(base_bmr) + vision_cost + ap_cost + eff_cost + digest_cost + brain_cost + toxic_cost + trait_cost + complexity_cost
     return max(1, int(total))

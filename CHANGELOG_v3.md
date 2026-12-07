@@ -36,3 +36,26 @@
 - **Thực đo `tools/lab_v3_homeostasis.py --ticks 3200 --seed 2026 --strict` (`PASS`)**:
   - `final_eco_score = 100/100`, `shannon_h = 2.125`, `dominant_share = 77.1% < 85%`, `extinctions = 0`, `energy_delta = 0` tuyệt đối xuyên suốt 3.200 ticks.
   - `passed_self_tests = 3` (3 chu kỳ Tự Kiểm Thử 180 ticks hoàn toàn không can thiệp tự giữ cân bằng), `saw_crisis_on_shock = True` (tự động kích hoạt `CRISIS_INTERVENTION` khi chịu cú sốc kép Hạn Hán + Kỷ Băng Hà `BMR x10` + quét sạch loài ăn thịt tại Tick 1.300, hồi sinh `69` lượt giống ưu tú từ `270` hồ sơ `elite_hall`, tiêm `23` nhánh tiến hóa mới và phục hồi lại điểm `100/100`), đào hang sâu tới `L5`, xuất hiện đủ 6 hậu tố `.food` (`ALGA`, `BIOF`, `CRYS`, `FERT`, `NECT`, `SPOR`) và đủ 6 thuộc tính tiến hóa nổi sinh (`antitoxin`, `armor`, `chemosynthesis`, `cold_resist`, `ferocity`, `keen_sense`).
+
+## 6. Nâng Cấp Cân Bằng Sinh Thái, Dòng Năng Lượng & Toàn Bộ 7 Bài Lab (`v3.1.0-alife`)
+- **Triệt tiêu tuyệt chủng sớm khi TẮT Governor (`4/4` seed tự sống bền, `0` tuyệt chủng)**:
+  - Thiết lập tháp dinh dưỡng Elton chuẩn ngay tại Genesis (`environment/spawner.py`): tách hang `L1` (ăn cỏ + dọn xác thuần `.dung` + lọc cơ chất có giáp/độc) khỏi hang săn `L2` (`~11%` loài ăn thịt có `cold_resist=1` và `antitoxin=1`), mở khóa cuộc chạy đua vũ trang đồng tiến hóa thật giữa giáp `armor`, độc tố `toxic_hash` (`poison > 0`) và kháng độc `antitoxin`.
+  - Hỗ trợ kháng độc bán phần ở cấp `antitoxin=1` (`entities/interaction.py`) để loài ăn thịt chịu phạt độc giảm nhẹ mà không chết đói hàng loạt khi gặp con mồi mang độc.
+- **Tối ưu Nhiệt động lực học & Dòng Năng lượng (`ΔE = 0` tuyệt đối)**:
+  - Chuẩn hóa `compute_dynamic_bmr()` (`entities/creature.py`) để BMR sống thực tế ở `4–6 E/tick`, tăng `default_food_energy` (`125 E`) và `ttl_food/ttl_dung` (`140/110`), giảm `3x` lượng năng lượng quay vòng vô ích và giảm `digest_loss` từ `51%` xuống `~39%`.
+  - **Xóa sạch xác `.dung` rỗng `0 E`** (`_convert_cell_to_dung`): tế bào chết đói ở `0 E` không còn tạo vỏ `.dung` vô năng lượng (giảm từ `1.200` tệp xuống `~20–40` tệp giàu năng lượng thật cho loài Dọn xác).
+  - **Phân vùng ổ sinh thái bằng pha loãng enzyme (`_apply_digestion_math`)**: dòng ăn tạp trộn `.food` với `.dung`/rác chịu hệ số pha loãng `52%` còn loài chuyên hóa hưởng thưởng `+10%`, chặn đứng hiện tượng ăn tạp độc chiếm; bổ sung `.toxn` và cơ chế đếm trần cơ chất giàu năng lượng (`trapped_energy > 0`) giúp loài Lọc rác tồn tại bền vững.
+- **Vá 3 lỗi hệ thống từ Lab Stress & Windows**:
+  - Vá lỗi ghép đôi đường dẫn trong `TheWarden.resolve_file()` (`core/warden.py`) và bọc `with os.scandir(cur)` chống rò rỉ handle thư mục Windows.
+  - Truyền đầy đủ `is_pioneer=pioneer` và `dst_count=0` ở Pha 3 `MOVE` (`core/engine.py`) cho loài Tiên phong vào Vùng Đất Chết `500/505`.
+  - Bổ sung ngưỡng phục hồi bậc Ăn thịt khi khuyết kéo dài (`>= 165` ticks) trong `core/homeostasis.py`.
+- **Kết quả Kiểm định Toàn Hệ Thống (`9/9` cổng PASS)**:
+  - `audit_alife_core --strict`: **PASS** (`40` tệp, `0` vi phạm).
+  - `lab_physics_verify`: **PASS** (`64,2 ms/tick` nhanh hơn `36%`, `total_entities = 184`, `45/45` SHA-256, `ΔE = 0`).
+  - `lab_evolution_sim` (`5.000` ticks thuần tự nhiên, KHÔNG Governor): **PASS** (`live_cells_end = 49`, `401` loài xác nhận, đủ 3 nhóm dinh dưỡng, `ΔE = 0`).
+  - `lab_catastrophe_stress`: **PASS** (`Ice Age 20.000 -> 11.396`, `SHA Tamper 10/10`, `Buffer 1.000`, `Wasteland`, `Recovery`, `ΔE = 0`).
+  - `lab_v2_soak --strict`: **PASS** (`health_score = 99/100`, `max_level = 5`, `326` loài, `0` bóng ma, `deltas = [0, 0, 0, 0]`).
+  - `lab_v3_homeostasis --strict`: **PASS** (`seed=2026`: `score=91, passed_self_tests=6`; `seed=777`: đủ cả 4 bậc `32/7/14/28`, `dominant_share=51,9%`, `score=100/100`, `ΔE = 0`).
+  - `lab_full_stress` (`10.000` ticks song song): **PASS** (`3.575` lượt đọc GodEye RO với `0` lỗi, `peak_py_mem = 19,46 MB`, `2` snapshot `.zip`, `ΔE = 0`).
+  - `audit_godeye --strict`: **PASS** (`0,006 ms` trung bình trên `15.000` dòng, phủ `36/36` hang, `ΔE = 0`).
+  - `unittest discover -s tests -v`: **PASS** (`30/30` bài kiểm thử OK).

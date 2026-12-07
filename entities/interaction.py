@@ -111,7 +111,7 @@ def handle_eat_interaction(
         antitoxin = int(src_traits.get("antitoxin", 0))
         if toxic_hash and antitoxin < 2:
             raw_pen = engine.settings.physics.toxic_poison_penalty
-            eff_pen = raw_pen // 2 if antitoxin == 1 else raw_pen
+            eff_pen = max(12, raw_pen // 3) if antitoxin == 1 else raw_pen
             penalty = min(src.energy, eff_pen)
             src.energy -= penalty
             src.disk_dirty = True
@@ -122,7 +122,9 @@ def handle_eat_interaction(
             if src.energy <= 0:
                 dead_ids: set[str] = set()
                 engine._convert_cell_to_dung(src.entity_id, dead_ids, io_ops, evap_kind="decay")
-            return True
+                return True
+            if antitoxin == 0:
+                return True  # Naive predator (antitoxin=0) recoils & prey escapes; antitoxin=1 endures reduced toxin to finish hunt
 
         prey_armor = int((dst_dna.get("traits") or {}).get("armor", 0))
         pred_ferocity = int(src_traits.get("ferocity", 0))

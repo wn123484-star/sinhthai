@@ -35,7 +35,7 @@ def compute_species_fitness(rec: dict[str, Any], dna: dict[str, Any], current_ti
     score += len(traits) * 35 + sum(traits.values()) * 14
     score += eff_pct // 2
     if "DIG" in brain:
-        score += 24
+        score += 34
     if dna.get("toxic_hash"):
         score += 18
     if int(rec.get("is_confirmed", 0)):

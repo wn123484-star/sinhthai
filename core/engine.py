@@ -377,10 +377,15 @@ class SimulationEngine:
         if ".cell" in digest_list and len(digest_list) > 1:
             # Enzymatic antagonism: mixing carnivore gut pH with plant/detritus digestion dilutes assimilation
             eff_pct = max(15, eff_pct // 3)
+        elif ".food" in digest_list and len(digest_list) > 1:
+            # Niche partitioning trade-off: generalist omnivores pay enzymatic dilution vs pure specialists
+            eff_pct = max(25, (eff_pct * 52) // 100)
         elif prey.ext == "cell":
             eff_pct = min(96, eff_pct + 12 + int(traits.get("ferocity", 0)) * 6)
+        elif prey.ext == "food":
+            eff_pct = min(92, eff_pct + 10)
         elif prey.ext == "dung" or prey.is_inert:
-            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 8)
+            eff_pct = min(92, eff_pct + int(traits.get("chemosynthesis", 0)) * 6)
 
         max_e = phys.max_cell_energy
         source_e = prey.trapped_energy if prey.is_inert else prey.energy
@@ -431,10 +436,10 @@ class SimulationEngine:
         """Close the trophic loop: decomposers eating .dung/substrates recycle part into .food_fert (delta == 0). # [ALIFE-V3-LOOP]"""
         if self.interaction_hook is None or (waste.ext != "dung" and not waste.is_inert):
             return 0
-        if remainder_e < 36 or len(self.cache.entities) >= 900:
+        if remainder_e < 24 or len(self.cache.entities) >= 1500:
             return 0
         chemo = int((consumer.get_dna().get("traits") or {}).get("chemosynthesis", 0))
-        recycled_e = min(remainder_e, 24 + chemo * 10)
+        recycled_e = min(remainder_e, 28 + chemo * 12)
         folder = self.cache.folders.get(consumer.folder_id)
         if folder is None or folder.file_count >= self.settings.folder_capacity - 20:
             return 0
@@ -512,8 +517,9 @@ class SimulationEngine:
         old_folder, old_name = ent.rel_path, ent.filename
         folder = self.cache.folders.get(ent.folder_id)
         self.cache.remove_entity(cell_id)
-        if folder is None:
-            self.ledger.record_decay_evap(dung_e)
+        if folder is None or dung_e <= 0:
+            if dung_e > 0:
+                self.ledger.record_decay_evap(dung_e)
             io_ops.append(IOOperation(kind="DELETE", folder=old_folder, filename=old_name))
             return
 
@@ -667,6 +673,7 @@ class SimulationEngine:
                 dst_folder=dst_folder.rel_path,
                 dst_filename=src.filename,
                 enforce_capacity=False,
+                is_pioneer=pioneer,
             )
         )
 
@@ -808,6 +815,7 @@ class SimulationEngine:
                     op.dst_folder,
                     op.dst_filename or op.filename,
                     current_tick=self.tick,
+                    dst_count=0 if not op.enforce_capacity else None,
                     is_pioneer_scavenger=op.is_pioneer,
                 )
         elif op.kind == "DECAY_RENAME":
@@ -855,7 +863,7 @@ class SimulationEngine:
                 ent.expires_tick = max(1, int(ent.created_tick) + int(ttl_defaults[ent.ext]))
             unclaimed_stale = (
                 ent.ext == "food"
-                and self.tick - int(ent.created_tick) >= 55
+                and self.tick - int(ent.created_tick) >= 95
                 and not any(
                     eid in self.cache.live_cell_ids
                     for eid in self.cache.folder_entities.get(ent.folder_id, ())

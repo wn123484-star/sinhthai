@@ -41,13 +41,13 @@
     "virus_bmr_multiplier": 2,
     "virus_duration_ticks": 50,
     "max_cell_energy": 2000,
-    "ttl_food": 120,
-    "ttl_dung": 90,
+    "ttl_food": 140,
+    "ttl_dung": 110,
     "ttl_pher": 15,
     "ttl_virx": 400,
     "inert_durability_min": 3000,
     "inert_durability_max": 5000,
-    "default_food_energy": 95,
+    "default_food_energy": 125,
     "mutation_rate_pct": 3
   },
   "ecology": {

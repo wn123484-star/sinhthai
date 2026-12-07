@@ -108,8 +108,8 @@ class TheWarden:
         return norm, target
 
     def resolve_file(self, rel_folder: str, filename: str) -> tuple[str, str, Path]:
-        norm_folder, rel_key, folder_abs, clean_name = self._resolve_file_fast(rel_folder, filename)
-        return norm_folder, rel_key, Path(f"{folder_abs}\\{clean_name}")
+        norm_folder, rel_key, _folder_abs, full_str = self._resolve_file_fast(rel_folder, filename)
+        return norm_folder, rel_key, Path(full_str)
 
     def _resolve_file_fast(self, rel_folder: str, filename: str) -> tuple[str, str, Path, str]:
         norm_folder, folder_abs = self.resolve_folder(rel_folder)
@@ -335,7 +335,9 @@ class TheWarden:
             if rel in protected:
                 continue
             try:
-                if not any(os.scandir(cur)):
+                with os.scandir(cur) as it:
+                    is_empty = not any(it)
+                if is_empty:
                     cur.rmdir()
                     removed.append(rel)
             except OSError:

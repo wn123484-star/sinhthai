@@ -283,11 +283,11 @@ class HomeostasisGovernor:
             and snap.live_cells < max(7, int(self.peak_cells_in_window * 0.20))
         ):
             return f"Sụp đổ dân số đột ngột ({self.peak_cells_in_window} -> {snap.live_cells})"
-        if self.no_predator_streak >= 140 and snap.dominant_share >= 0.82 and (snap.herbivores + snap.scavengers) >= 24:
-            return "Mất hẳn loài ăn thịt kiểm soát (bùng phát độc chiếm)"
+        if self.no_predator_streak >= 165 and (snap.herbivores + snap.scavengers + snap.waste_eaters) >= 18:
+            return "Mất hẳn loài ăn thịt kiểm soát kéo dài (khuyết bậc đỉnh)"
         if self.monoculture_streak >= 120:
             return f"Độc chiếm một bậc dinh dưỡng ({round(snap.dominant_share * 100)}%)"
-        if snap.avg_energy < 42 and snap.food_count < 18:
+        if snap.avg_energy < 38 and snap.food_count < 12:
             return f"Nạn đói nghiêm trọng (NL TB={snap.avg_energy}, .food={snap.food_count})"
         if snap.eco_score < 35 and engine.tick >= 50:
             return f"Điểm cân bằng suy giảm sâu ({snap.eco_score}/100)"
@@ -376,9 +376,9 @@ class HomeostasisGovernor:
             )
             self.history_verdicts.append({"tick": engine.tick, "passed": True, "score": snap.eco_score, "delta": delta_s})
             engine.cache.log_event(engine.tick, "SELF_TEST", "INFO", self.last_verdict_vi)
-            if snap.predators == 0 and snap.herbivores >= 8:
-                if not self.revive_best_elite(engine, target_role="predator", count=2):
-                    self.inject_random_branch(engine, target_role="predator", count=2, reason="Bổ sung thiên địch sau chu kỳ kiểm thử")
+            if snap.predators == 0 and (snap.herbivores + snap.scavengers + snap.waste_eaters) >= 14:
+                if not self.revive_best_elite(engine, target_role="predator", count=3):
+                    self.inject_random_branch(engine, target_role="predator", count=3, reason="Bổ sung thiên địch sau chu kỳ kiểm thử")
             self.window_start_tick = int(engine.tick)
             self.baseline_score = snap.eco_score
             self.baseline_fitness = snap.avg_fitness
@@ -404,23 +404,28 @@ class HomeostasisGovernor:
         engine.extinction_logged = False
         engine.cache.pending_meta["extinction_info"] = ""
 
-        can_spawn_founders = snap.live_cells <= 110
+        can_spawn_founders = snap.live_cells <= 140
+        non_pred_total = snap.herbivores + snap.scavengers + snap.waste_eaters
         # 1. Selective Elite Revival for any missing trophic niche (maintaining Eltonian pyramid)
-        if can_spawn_founders and (snap.herbivores < 8 or snap.herbivores < snap.predators * 2):
-            if not self.revive_best_elite(engine, target_role="herbivore", count=5):
-                self.inject_random_branch(engine, target_role="herbivore", count=5, reason="Phục hồi bậc Ăn cỏ")
+        if can_spawn_founders and (snap.herbivores < 8 or (snap.predators > 0 and snap.herbivores < snap.predators * 2)):
+            if not self.revive_best_elite(engine, target_role="herbivore", count=4):
+                self.inject_random_branch(engine, target_role="herbivore", count=4, reason="Phục hồi bậc Ăn cỏ")
             engine.spawner.god_rain_food(engine.cache, engine.tick, count=14, energy_each=145)
-        if can_spawn_founders and snap.predators == 0 and snap.herbivores >= 8:
-            if not self.revive_best_elite(engine, target_role="predator", count=2):
-                self.inject_random_branch(engine, target_role="predator", count=2, reason="Phục hồi thiên địch Ăn thịt")
-        if can_spawn_founders and (snap.scavengers + snap.waste_eaters) == 0 and (snap.dung_count + snap.inert_count >= 12 or snap.live_cells == 0):
+        if can_spawn_founders and snap.predators == 0 and non_pred_total >= 14:
+            if not self.revive_best_elite(engine, target_role="predator", count=3):
+                self.inject_random_branch(engine, target_role="predator", count=3, reason="Phục hồi thiên địch Ăn thịt")
+            self.no_predator_streak = 0
+        if can_spawn_founders and snap.scavengers == 0 and (snap.dung_count >= 12 or snap.live_cells == 0):
             if not self.revive_best_elite(engine, target_role="scavenger", count=3):
-                self.inject_random_branch(engine, target_role="scavenger", count=3, reason="Phục hồi loài Dọn rác tuần hoàn")
+                self.inject_random_branch(engine, target_role="scavenger", count=3, reason="Phục hồi loài Dọn xác (.dung)")
+        if can_spawn_founders and snap.waste_eaters == 0 and snap.inert_count >= 15:
+            if not self.revive_best_elite(engine, target_role="waste_eater", count=3):
+                self.inject_random_branch(engine, target_role="waste_eater", count=3, reason="Phục hồi loài Lọc cơ chất")
 
-        # 2. Break severe monoculture by bringing top high-fitness predator/purifier
-        if can_spawn_founders and snap.dominant_share >= 0.84 and snap.predators < 2 and snap.herbivores >= 8:
-            if not self.revive_best_elite(engine, target_role="predator", count=2):
-                self.inject_random_branch(engine, target_role="predator", count=2, reason="Khắc chế độc chiếm")
+        # 2. Break severe monoculture by bringing top high-fitness predator/counter-guild
+        if can_spawn_founders and snap.dominant_share >= 0.84 and snap.predators < 3 and non_pred_total >= 14:
+            if not self.revive_best_elite(engine, target_role="predator", count=3):
+                self.inject_random_branch(engine, target_role="predator", count=3, reason="Khắc chế độc chiếm")
 
         # 3. Dynamic Nutrient Upwelling during famine
         if snap.avg_energy < 140 or snap.food_count < max(45, snap.live_cells * 2):
@@ -487,21 +492,26 @@ class HomeostasisGovernor:
         cooldown = int(engine.settings.ecology.elite_revive_cooldown_ticks)
         params: list[Any] = [int(engine.tick) - cooldown]
         role_clause = ""
+        db_role = "scavenger" if target_role in ("scavenger", "waste_eater") else target_role
         if target_role != "any":
             role_clause = "AND diet_role = ?"
-            params.append(target_role)
+            params.append(db_role)
         alive_hashes = {
             e.species_hash for e in engine.cache.entities.values() if e.ext == "cell" and not e.is_dead and e.species_hash
         }
         rows = engine.db.conn.execute(
-            f"SELECT * FROM elite_hall WHERE last_revived_tick <= ? {role_clause} ORDER BY fitness_score DESC, peak_population DESC LIMIT 12",
+            f"SELECT * FROM elite_hall WHERE last_revived_tick <= ? {role_clause} ORDER BY fitness_score DESC, peak_population DESC LIMIT 20",
             params,
         ).fetchall()
         chosen = None
         for r in rows:
-            if r["species_hash"] not in alive_hashes:
-                chosen = dict(r)
-                break
+            if r["species_hash"] in alive_hashes:
+                continue
+            if target_role in ("scavenger", "waste_eater"):
+                if classify_guild(fast_loads(r["sample_dna_json"])) != target_role:
+                    continue
+            chosen = dict(r)
+            break
         if chosen is None:
             return False
 
@@ -592,27 +602,27 @@ def _build_mutant_branch_dna(rng: Any, role: str, sub_ext: str) -> tuple[dict[st
     seed_sub = ""
     if role == "predator":
         digest = [".cell"]
-        traits = {"ferocity": rng.randint(2, 3), "antitoxin": rng.randint(1, 2), "keen_sense": 1}
+        traits = {"ferocity": rng.randint(2, 3), "antitoxin": rng.randint(1, 2), "cold_resist": 1, "keen_sense": 1}
         brain = ["EAT", "EAT", rng.choice(["RANDOM_WALK", "FOLLOW_PHEROMONE", "MOVE_DOWN"]), "EAT", "REPRODUCE"]
         vision = rng.randint(2, 3)
         max_ap = rng.randint(2, 3)
         tox = ""
     elif role == "waste_eater":
-        digest = [f".{sub_ext}", ".dung"]
-        traits = {"chemosynthesis": rng.randint(1, 3), rng.choice(trait_keys): 1}
+        digest = sorted({f".{sub_ext}", ".dfhd", ".alga", ".crys", ".bone", ".spor", ".nect", ".toxn"})
+        traits = {"chemosynthesis": rng.randint(2, 3), "armor": 2, "cold_resist": 1}
         brain = ["EAT", "EAT", rng.choice(["DIG", "RANDOM_WALK"]), "EAT", "REPRODUCE"]
-        vision = rng.randint(1, 2)
+        vision = 1
         max_ap = 2
-        tox = "" if rng.random() < 0.6 else f"TOX_{rng.randrange(0xFFFF):04X}"
+        tox = "" if rng.random() < 0.5 else f"TOX_{rng.randrange(0xFFFF):04X}"
         seed_sub = sub_ext
     elif role == "scavenger":
-        digest = [".dung", f".{sub_ext}"]
-        traits = {"chemosynthesis": rng.randint(1, 2), "cold_resist": 1}
+        digest = [".dung"]
+        traits = {"chemosynthesis": rng.randint(2, 3), "armor": 1, "cold_resist": 1}
         brain = ["EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"]
         vision = 1
         max_ap = 2
-        tox = ""
-        seed_sub = sub_ext
+        tox = f"TOX_{rng.randrange(0xFFFF):04X}"
+        seed_sub = ""
     else:
         t1, t2 = rng.sample(["armor", "cold_resist", "keen_sense"], 2)
         digest = [".food"] if rng.random() < 0.7 else [".food", f".{sub_ext}"]

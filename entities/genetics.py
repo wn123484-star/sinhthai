@@ -159,17 +159,19 @@ def mutate_dna(
     if rng.random() < p:
         roll = rng.random()
         if ".cell" in out["digest"] and len(out["digest"]) == 1:
-            if roll < 0.15:
+            if roll < 0.14:
                 out["digest"] = [".food"]
         elif roll < 0.18:
             out["digest"] = [".cell"]
-        elif roll < 0.55:
-            cand = rng.choice([".dung", ".food", _pick_evolvable_ext(rng, available_exts)])
-            if cand not in out["digest"] and ".cell" not in out["digest"] and len(out["digest"]) < 4:
-                out["digest"].append(cand)
-        elif roll < 0.80:
+        elif roll < 0.34:
+            out["digest"] = [".dung"]
+        elif roll < 0.56:
+            out["digest"] = [".food"]
+        elif roll < 0.84:
             cand = _pick_evolvable_ext(rng, available_exts)
-            if cand not in out["digest"] and ".cell" not in out["digest"] and len(out["digest"]) < 4:
+            if ".food" in out["digest"] or ".cell" in out["digest"]:
+                out["digest"] = sorted({cand, ".dfhd", ".alga", ".crys", ".bone", ".toxn"})
+            elif cand not in out["digest"] and len(out["digest"]) < 7:
                 out["digest"].append(cand)
         elif len(out["digest"]) > 1:
             out["digest"].pop(rng.randrange(len(out["digest"])))
@@ -227,14 +229,14 @@ def handle_reproduction(
     child_energy = (mother.energy * phys.reproduce_share_pct) // 100
     is_predator = ".cell" in child_dna.get("digest", []) or ".cell" in mother.get_dna().get("digest", [])
     if is_predator:
-        if mother.energy < 255:
+        if mother.energy < 160:
             return True
         preds_here = sum(
             1 for eid in engine.cache.folder_entities.get(folder.folder_id, ())
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
             and ".cell" in engine.cache.entities[eid].get_dna().get("digest", [])
         )
-        if preds_here >= 2:
+        if preds_here >= 3:
             return True  # Territorial density cap forces predators to disperse before dividing
     if child_energy < phys.reproduce_survival_ticks * child_bmr:
         return True  # Failed activation energy: AP was spent, no child created

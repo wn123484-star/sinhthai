@@ -54,8 +54,8 @@ def _plan_eat(
                 break
             base_val = other.energy + other.trapped_energy
             if other.ext == "cell":
-                other_digest = set(other.get_dna().get("digest", []))
-                prey_bonus = 220 if ".food" in other_digest else (20 if (".dung" in other_digest or any(x not in {".food", ".cell"} for x in other_digest)) else 120)
+                # Opportunistic energy-weighted targeting naturally regulates whichever prey guild is densest/fattest
+                prey_bonus = 80
             else:
                 prey_bonus = 0
             score = base_val + prey_bonus

@@ -171,7 +171,15 @@ def test_buffer_wasteland_and_recovery() -> dict[str, object]:
         eng.cache.upsert_entity(pioneer)
         eng.ledger.record_init(pioneer.energy)
         eng.run_ticks(3)
-        wasteland_unlocked = dead_f.file_count < 500
+        dfhd_left = sum(
+            1 for eid in eng.cache.folder_entities.get(dead_f.folder_id, ())
+            if eid in eng.cache.entities and eng.cache.entities[eid].ext == "dfhd"
+        )
+        cells_inside = sum(
+            1 for eid in eng.cache.folder_entities.get(dead_f.folder_id, ())
+            if eid in eng.cache.entities and eng.cache.entities[eid].ext == "cell"
+        )
+        wasteland_unlocked = dfhd_left < 500 and (dead_f.file_count < 500 or cells_inside > 1)
 
         # 3. Sudden Death Recovery
         eng.sync_dirty_cells_to_disk()
