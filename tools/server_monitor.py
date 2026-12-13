@@ -35,12 +35,20 @@ def _read_db_tick(db_path: Path) -> int | None:
         return None
 
 
-def _probe_http(url: str) -> tuple[bool, int]:
+def _probe_http(url: str) -> tuple[bool, int, int | None]:
     try:
         with urllib.request.urlopen(url, timeout=5) as resp:
-            return resp.status == 200, int(resp.status)
+            body = resp.read().decode("utf-8", "ignore")
+            api_tick: int | None = None
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict) and parsed.get("tick") is not None:
+                    api_tick = int(parsed["tick"])
+            except Exception:
+                api_tick = None
+            return resp.status == 200, int(resp.status), api_tick
     except Exception:
-        return False, 0
+        return False, 0, None
 
 
 def _prune_old_snapshots(backup_dir: Path, keep_last: int = 5) -> int:
@@ -96,7 +104,10 @@ def run_watchdog_check(
         except Exception:
             prev = {}
 
+    http_ok, http_code, api_tick = _probe_http(health_url)
     tick_now = _read_db_tick(db_path)
+    if tick_now is None and api_tick is not None:
+        tick_now = api_tick
     prev_tick = prev.get("tick")
     prev_ts = float(prev.get("ts", 0.0))
     now_ts = time.time()
@@ -104,8 +115,6 @@ def run_watchdog_check(
     if tick_now is not None and prev_tick is not None and (now_ts - prev_ts) >= 45.0:
         if int(tick_now) == int(prev_tick):
             stalled = True
-
-    http_ok, http_code = _probe_http(health_url)
     usage = shutil.disk_usage(str(backup_dir))
     disk_free_gb = round(usage.free / (1024 * 1024 * 1024), 2)
     disk_used_pct = round((usage.used * 100.0) / max(1, usage.total), 1)
