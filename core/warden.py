@@ -93,7 +93,8 @@ class TheWarden:
         parts = norm.split("\\")
         if len(parts) > self.settings.max_depth:
             raise WallDeniedError(f"Depth {len(parts)} exceeds L{self.settings.max_depth} wall")
-        full_str = f"{self._root_str}\\{norm}"
+        os_rel = norm.replace("\\", os.sep)
+        full_str = f"{self._root_str}{os.sep}{os_rel}"
         if len(full_str) > self.settings.max_path_length:
             raise WallDeniedError(f"Folder path exceeds {self.settings.max_path_length} chars")
         if self.is_virtual:
@@ -114,7 +115,7 @@ class TheWarden:
     def _resolve_file_fast(self, rel_folder: str, filename: str) -> tuple[str, str, Path, str]:
         norm_folder, folder_abs = self.resolve_folder(rel_folder)
         clean_name = self._validate_filename_fast(filename)
-        full_str = f"{folder_abs}\\{clean_name}"
+        full_str = f"{folder_abs}{os.sep}{clean_name}"
         if len(full_str) > self.settings.max_path_length:
             raise WallDeniedError(f"File path exceeds {self.settings.max_path_length} chars")
         rel_key = f"{norm_folder}\\{clean_name}"

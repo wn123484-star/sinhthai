@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+.venv/
+venv/
+tests/
+xtp/
+reports/
+Ecosystem_Workspace/
+Ecosystem_Backup/
+*.sqlite3*
+*.zip
+*.log
+*.md
+*.bat

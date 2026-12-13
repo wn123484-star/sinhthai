@@ -1,4 +1,4 @@
-"""Real OS CPU, Process RAM (Windows ctypes/psutil), phase timing & WAL telemetry. # [ALIFE-V2-T016]"""
+"""Real OS CPU, Process RAM (Windows ctypes / Linux /proc / psutil), phase timing & WAL telemetry. # [ALIFE-V2-T016]"""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import ctypes
 import os
 import shutil
 import time
-from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
@@ -15,28 +14,35 @@ try:
 except ImportError:  # pragma: no cover
     psutil = None
 
+if os.name == "nt":
+    from ctypes import wintypes
 
-class _FILETIME(ctypes.Structure):
-    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+    class _FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
 
+    class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
 
-class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("PageFaultCount", wintypes.DWORD),
-        ("PeakWorkingSetSize", ctypes.c_size_t),
-        ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t),
-        ("PeakPagefileUsage", ctypes.c_size_t),
-    ]
+    def _ft_to_int(ft: _FILETIME) -> int:
+        return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+else:
+    wintypes = None
+    _FILETIME = None  # type: ignore[assignment]
+    _PROCESS_MEMORY_COUNTERS = None  # type: ignore[assignment]
 
-
-def _ft_to_int(ft: _FILETIME) -> int:
-    return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+    def _ft_to_int(_ft: Any) -> int:
+        return 0
 
 
 def _win_apis() -> tuple[Any, Any] | None:
@@ -82,6 +88,15 @@ def get_process_ram_mb() -> float:
         h_proc = k32.GetCurrentProcess()
         if ps.GetProcessMemoryInfo(h_proc, ctypes.byref(counters), counters.cb):
             return round(counters.WorkingSetSize / (1024 * 1024), 2)
+    status_file = Path("/proc/self/status")
+    if status_file.is_file():
+        try:
+            for line in status_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    kb = int(line.split()[1])
+                    return round(kb / 1024.0, 2)
+        except (OSError, ValueError):
+            pass
     return 1.0
 
 
@@ -110,7 +125,43 @@ class ProcessCpuSampler:
             sys_pct = self._sample_win_sys()
             proc_pct = self._sample_win_proc()
             return sys_pct, proc_pct, ram_mb
-        return self._last_sys_pct, self._last_proc_pct, ram_mb
+        sys_pct = self._sample_linux_sys()
+        proc_pct = self._sample_linux_proc()
+        return sys_pct, proc_pct, ram_mb
+
+    def _sample_linux_sys(self) -> float:
+        stat_path = Path("/proc/stat")
+        if not stat_path.is_file():
+            return self._last_sys_pct
+        try:
+            parts = stat_path.read_text(encoding="utf-8").splitlines()[0].split()[1:]
+            vals = [int(x) for x in parts[:8]]
+            idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+            total = sum(vals)
+            cur = (idle, total, 0)
+            if self._prev_sys is not None:
+                d_idle = cur[0] - self._prev_sys[0]
+                d_tot = cur[1] - self._prev_sys[1]
+                if d_tot > 0:
+                    self._last_sys_pct = round(max(0.0, min(100.0, ((d_tot - d_idle) * 100.0) / d_tot)), 1)
+            self._prev_sys = cur
+        except (OSError, ValueError, IndexError):
+            pass
+        return self._last_sys_pct
+
+    def _sample_linux_proc(self) -> float:
+        now = time.perf_counter()
+        cpu_sec = time.process_time()
+        if self._prev_proc is not None:
+            dt = now - self._prev_proc[0]
+            if dt > 0.05:
+                d_cpu = cpu_sec - (self._prev_proc[1] / 1e6)
+                pct = (d_cpu * 100.0) / (dt * self._cpu_count)
+                self._last_proc_pct = round(max(0.0, min(100.0, pct)), 1)
+                self._prev_proc = (now, int(cpu_sec * 1e6))
+        else:
+            self._prev_proc = (now, int(cpu_sec * 1e6))
+        return self._last_proc_pct
 
     def _sample_win_sys(self) -> float:
         if _WIN_HANDLE_PAIR is None:

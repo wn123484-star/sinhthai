@@ -5,6 +5,8 @@
   const MATTER_NAMES_VI = {
     food: "Tinh thể Thức ăn (.food)",
     flor: "Cụm Thực vật Tự dưỡng (.flor)",
+    myco: "Mạng Nấm Cộng sinh Địa hạ (.myco)",
+    vent: "Suối Khoáng Địa nhiệt (.vent)",
     seed: "Bào tử Ngủ đông Cryptobiosis (.seed)",
     dung: "Chất thải Hữu cơ (.dung)",
     virx: "Thực khuẩn thể Virus (.virx)",
@@ -21,6 +23,8 @@
     chemosynthesis: "⚗️ Hóa tổng hợp",
     cold_resist: "❄️ Chịu lạnh",
     keen_sense: "🎯 Giác quan bén",
+    photosym: "🌿 Cộng sinh quang hợp",
+    burrow: "⛏️ Đào địa đạo sâu",
   };
 
   function escHtml(s) {

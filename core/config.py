@@ -109,6 +109,8 @@ class Settings:
 
 
 def _drive_exists(ramdisk_root: str) -> bool:
+    if os.name != "nt" and len(ramdisk_root) >= 2 and ramdisk_root[1] == ":":
+        return False
     drive, _ = os.path.splitdrive(ramdisk_root)
     if drive:
         return os.path.exists(drive + os.sep)

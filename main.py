@@ -21,6 +21,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ticks", type=int, default=0, help="Ticks to run (0 = infinite until Ctrl+C)")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
     parser.add_argument("--recover", action="store_true", help="Resume from existing manifest.sqlite3")
+    parser.add_argument("--auto-recover", action="store_true", help="Resume if manifest.sqlite3 already exists, else start fresh")
     parser.add_argument("--recover-zip", default=None, help="Restore workspace from backup .zip before starting")
     parser.add_argument("--fast", action="store_true", help="Run at full CPU speed without tick sleep delay")
     parser.add_argument("--with-dashboard", action="store_true", help="Launch GodEye Studio alongside engine")
@@ -60,6 +61,26 @@ def _attach_phase2_plugins(engine: SimulationEngine) -> object | None:
             engine.cache.pending_meta["ledger"] = engine._ledger_json()
             engine.db.flush_cache(engine.cache)
         engine.maintenance_hooks.append(step_biosphere)
+    except ImportError:
+        pass
+    try:
+        from entities.symbiosis import seed_initial_symbiosis, step_symbiosis
+        if engine.tick == 0 and not any(e.ext in ("myco", "vent") for e in engine.cache.entities.values()):
+            seed_initial_symbiosis(engine, tick=0)
+            engine.cache.pending_meta["ledger"] = engine._ledger_json()
+            engine.db.flush_cache(engine.cache)
+        engine.maintenance_hooks.append(step_symbiosis)
+    except ImportError:
+        pass
+    try:
+        from core.autotuner import AutoTuner
+        tuner = AutoTuner(
+            base_tick_rate_ms=engine.settings.tick_rate_ms,
+            base_food_spawn=engine.settings.ecology.food_spawn_per_biome,
+            base_mutation_pct=engine.settings.physics.mutation_rate_pct,
+        )
+        engine.autotuner = tuner
+        engine.maintenance_hooks.append(tuner.evaluate)
     except ImportError:
         pass
     try:
@@ -123,6 +144,8 @@ def run_universe(argv: list[str] | None = None) -> int:
     if args.recover_zip:
         from core.snapshot_mgr import SnapshotManager
         SnapshotManager(settings).restore_from_zip(Path(args.recover_zip))
+        args.recover = True
+    elif getattr(args, "auto_recover", False) and settings.db_path.is_file():
         args.recover = True
 
     engine = SimulationEngine(settings, seed=args.seed, recover=args.recover)

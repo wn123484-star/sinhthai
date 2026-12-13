@@ -231,6 +231,46 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (ext === "myco") {
+      // Underground Mycorrhizal Fungal Network (violet-cyan glowing hyphae star)
+      const pulse = 0.92 + 0.12 * Math.sin(timeSec * 1.9 + y * 0.04);
+      const mr = r * 1.3 * pulse;
+      ctx.strokeStyle = "#a78bfa";
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * i) / 3 + 0.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * mr * 1.25, Math.sin(a) * mr * 1.25);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(139, 92, 246, 0.78)";
+      ctx.beginPath();
+      ctx.arc(0, 0, mr * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#67e8f9";
+      ctx.beginPath();
+      ctx.arc(0, 0, mr * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (ext === "vent") {
+      // Hydrothermal Mineral Vent (amber-crimson pulsing thermal ring & crystal core)
+      const ring = ((timeSec * 0.9) % 1);
+      ctx.strokeStyle = `rgba(251, 146, 60, ${0.75 * (1 - ring)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.9 + ring * 1.5), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#f97316";
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.25);
+      ctx.lineTo(r * 1.05, r * 0.85);
+      ctx.lineTo(-r * 1.05, r * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(0, r * 0.15, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
     } else if (ext === "pher") {
       ctx.fillStyle = "rgba(45, 212, 191, 0.32)";
       ctx.beginPath();

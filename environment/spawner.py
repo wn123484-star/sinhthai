@@ -227,8 +227,10 @@ class Spawner:
         eco = self.settings.ecology
         base_e = self.settings.physics.default_food_energy
         per_biome = self.food_spawn_override if self.food_spawn_override is not None else eco.food_spawn_per_biome
+        if per_biome <= 0:
+            return 0, base_e
         base_count = max(1, (per_biome * climate.food_spawn_num) // max(1, climate.food_spawn_den))
-        if not eco.dynamic_food_enabled or self.food_spawn_override is not None:
+        if not eco.dynamic_food_enabled:
             return base_count, base_e
 
         live_cells = [cache.entities[eid] for eid in cache.live_cell_ids if eid in cache.entities]
@@ -237,24 +239,24 @@ class Spawner:
         food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
         avg_e = (sum(c.energy for c in live_cells) // max(1, n_cells)) if n_cells else base_e
 
-        target_food = max(165, min(220, n_herb * 3 + 45))
+        target_food = max(195, min(280, n_herb * 3 + 75))
         if food_now >= target_food or len(cache.entities) >= self.settings.ice_age_trigger_files - 1000:
             return 0, base_e
 
         hunger_boost = 0
         energy_bonus = 0
-        if n_herb < 18 or food_now < max(55, n_herb * 2) or (n_cells > 0 and avg_e < 110):
+        if n_herb < 20 or food_now < max(75, n_herb * 2) or (n_cells > 0 and avg_e < 115):
             hunger_boost = 1
             energy_bonus = 20
-        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(70, n_herb * 2):
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(90, n_herb * 2):
             hunger_boost = 1
             energy_bonus = 15
-        if n_herb >= 44 and food_now >= 65:
+        if n_herb >= 68 and food_now >= 155:
             return 0, base_e
-        if n_herb >= 30 and food_now >= 45:
-            return 1, max(105, base_e - 10)
-        cap_pkt = 2
-        return min(cap_pkt, base_count + hunger_boost), min(160, base_e + energy_bonus)
+        if n_herb >= 48 and food_now >= 115:
+            return 1, max(125, base_e - 10)
+        cap_pkt = 3
+        return min(cap_pkt, base_count + hunger_boost), min(170, base_e + energy_bonus)
 
     def _reachable_active_folders(self, cache: WorldMemoryCache) -> tuple[list[FolderRecord], list[FolderRecord]]:
         """Return (occupied_caves, reachable_frontier_caves) so resources never strand in dead zones. # [ALIFE-V3-SPAWN]"""
@@ -308,7 +310,7 @@ class Spawner:
                     if eid in cache.entities and ".food" in cache.entities[eid].get_dna().get("digest", [])
                 )
                 food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
-                cave_quota = 2 if n_herb >= 32 else (5 if food_now < max(55, n_herb * 2) else 4)
+                cave_quota = 3 if n_herb >= 42 else (6 if food_now < max(75, n_herb * 2) else 5)
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
                     sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")

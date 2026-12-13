@@ -31,6 +31,8 @@ Ecosystem_Backup/*
 *.food
 *.flor
 *.seed
+*.myco
+*.vent
 *.dung
 *.pher
 *.virx

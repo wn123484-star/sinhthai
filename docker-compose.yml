@@ -1,0 +1,57 @@
+services:
+  alife-engine:
+    build: .
+    image: alife-ecosystem:v3.3
+    container_name: alife-engine
+    command: ["python", "main.py", "--config", "settings.server.json", "--auto-recover", "--ticks", "0"]
+    volumes:
+      - ./Ecosystem_Workspace:/app/Ecosystem_Workspace
+      - ./Ecosystem_Backup:/app/Ecosystem_Backup
+      - ./reports:/app/reports
+      - ./settings.server.json:/app/settings.server.json:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+      - MALLOC_ARENA_MAX=2
+      - TZ=Asia/Ho_Chi_Minh
+    restart: unless-stopped
+    stop_grace_period: 25s
+    mem_limit: 320m
+    cpus: 0.65
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  alife-godeye:
+    image: alife-ecosystem:v3.3
+    container_name: alife-godeye
+    depends_on:
+      - alife-engine
+    command: ["python", "dashboard.py", "--config", "settings.server.json", "--host", "0.0.0.0", "--port", "8765"]
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./Ecosystem_Workspace:/app/Ecosystem_Workspace
+      - ./Ecosystem_Backup:/app/Ecosystem_Backup
+      - ./reports:/app/reports
+      - ./settings.server.json:/app/settings.server.json:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+      - MALLOC_ARENA_MAX=2
+      - TZ=Asia/Ho_Chi_Minh
+    restart: unless-stopped
+    stop_grace_period: 15s
+    mem_limit: 240m
+    cpus: 0.30
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

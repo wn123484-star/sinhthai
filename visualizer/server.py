@@ -61,7 +61,29 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:
-        return {"status": "ok", "version": "2.0.0-alife", "db_exists": db_path.exists(), "mode": "read_only_wal"}
+        out: dict[str, Any] = {
+            "status": "ok",
+            "version": "3.3.0-alife",
+            "db_exists": db_path.exists(),
+            "mode": "read_only_wal",
+        }
+        if db_path.exists():
+            try:
+                tel = queries.get_telemetry(ws_kbps=app.state.ws_kbps)
+                out.update({
+                    "tick": tel.get("tick", 0),
+                    "file_count": tel.get("file_count", 0),
+                    "system_cpu_pct": tel.get("system_cpu_pct", 0.0),
+                    "engine_ram_mb": tel.get("engine_ram_mb", 0.0),
+                    "dashboard_ram_mb": tel.get("dashboard_ram_mb", 0.0),
+                    "disk_free_pct": tel.get("disk_free_pct", 100.0),
+                    "disk_free_mb": tel.get("disk_free_mb", 0.0),
+                    "autotuner": tel.get("autotuner", {}),
+                    "watchdog": tel.get("watchdog", {}),
+                })
+            except sqlite3.OperationalError:
+                pass
+        return out
 
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:

@@ -31,6 +31,8 @@ TRAIT_LIMITS: dict[str, int] = {
     "chemosynthesis": 3,
     "cold_resist": 2,
     "keen_sense": 2,
+    "photosym": 2,
+    "burrow": 2,
 }
 
 
@@ -63,7 +65,7 @@ def derive_evo_tag(dna: dict[str, Any]) -> str:
     traits = normalize_traits(dna.get("traits"))
     if "cell" in exts:
         base = "APEX" if (traits.get("ferocity", 0) >= 2 or traits.get("antitoxin", 0) >= 2) else "PRED"
-    elif any(ext not in {"food", "cell", "dung", "pher", "virx"} for ext in exts):
+    elif any(ext not in {"food", "cell", "dung", "pher", "virx", "flor", "seed", "myco", "vent"} for ext in exts):
         base = "PURI"
     elif "dung" in exts and "food" in exts:
         base = "OMNI"
@@ -80,6 +82,10 @@ def derive_evo_tag(dna: dict[str, Any]) -> str:
         return f"{base}_ARM"
     if traits.get("chemosynthesis", 0) >= 2:
         return f"{base}_CHM"
+    if traits.get("photosym", 0) >= 1:
+        return f"{base}_SYM"
+    if traits.get("burrow", 0) >= 1:
+        return f"{base}_BUR"
     if traits.get("cold_resist", 0) >= 1:
         return f"{base}_ICE"
     if dna.get("toxic_hash"):
@@ -133,7 +139,7 @@ def classify_diet_role(digest: list[str]) -> str:
     exts = {d.lstrip(".") for d in digest}
     if "cell" in exts:
         return "predator"
-    if any(ext not in {"food", "cell", "pher", "virx", "flor", "seed"} for ext in exts):
+    if any(ext not in {"food", "cell", "pher", "virx", "flor", "seed", "myco", "vent"} for ext in exts):
         return "scavenger"
     return "herbivore"
 
@@ -143,7 +149,7 @@ def classify_guild(dna: dict[str, Any]) -> str:
     exts = {d.lstrip(".") for d in dna.get("digest", [".food"])}
     if "cell" in exts:
         return "predator"
-    if any(ext not in {"food", "cell", "dung", "pher", "virx", "flor", "seed"} for ext in exts):
+    if any(ext not in {"food", "cell", "dung", "pher", "virx", "flor", "seed", "myco", "vent"} for ext in exts):
         return "waste_eater"
     if "dung" in exts:
         return "scavenger"

@@ -375,7 +375,7 @@ class GodEyeQueries:
         t0 = time.perf_counter()
         conn = self._conn()
         summary = self.get_state_summary()
-        meta = self._read_meta_map(conn, ("telemetry",))
+        meta = self._read_meta_map(conn, ("telemetry", "autotuner_json"))
         query_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         data: dict[str, Any] = {}
         if meta.get("telemetry"):
@@ -389,6 +389,21 @@ class GodEyeQueries:
         data["query_latency_ms"] = query_ms
         data["ws_kbps"] = round(float(ws_kbps), 1)
         data["alerts"] = summary["alerts"]
+        if meta.get("autotuner_json"):
+            try:
+                data["autotuner"] = json.loads(meta["autotuner_json"])
+            except ValueError:
+                data["autotuner"] = {}
+        else:
+            data["autotuner"] = {}
+        health_file = self.backup_dir / "server_health.json"
+        if health_file.is_file():
+            try:
+                data["watchdog"] = json.loads(health_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data["watchdog"] = {}
+        else:
+            data["watchdog"] = {}
         return data
 
     def get_events(self, *, limit: int = 80, category: str = "") -> list[dict[str, Any]]:

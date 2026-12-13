@@ -12,17 +12,17 @@ from entities.creature import classify_guild, create_cell_record
 
 
 FLORA_SEASON_GAIN = {
-    "SPRING": 11,
-    "SUMMER": 9,
-    "WINTER": 6,
-    "DROUGHT": 6,
+    "SPRING": 15,
+    "SUMMER": 13,
+    "WINTER": 9,
+    "DROUGHT": 9,
 }
-FLORA_MAX_ENERGY = 380
-FLORA_FRUIT_THRESHOLD = 230
+FLORA_MAX_ENERGY = 400
+FLORA_FRUIT_THRESHOLD = 205
 FLORA_FRUIT_ENERGY = 135
 MAX_FLORA_PER_CAVE = 2
-MAX_WORLD_FLORA = 22
-MAX_WORLD_SEEDS = 20
+MAX_WORLD_FLORA = 26
+MAX_WORLD_SEEDS = 22
 
 
 def seed_initial_flora(engine: Any, tick: int = 0) -> int:
@@ -131,18 +131,18 @@ def _step_flora_growth_and_fruiting(engine: Any, floras: list[EntityRecord], sea
             engine.ledger.record_spawn(gained)
             cache.mark_entity_dirty(flor.entity_id)
 
-        # Bud ripe .food_<SUBTYPE> or shed organic biome leaf-litter substrate (25%) for purifiers (delta == 0!)
-        # During .food dips (< 45), mature .flor releases reserves earlier (195 E vs 230 E) to prevent famine.
-        fruit_threshold = 195 if food_total < 45 else FLORA_FRUIT_THRESHOLD
+        # Bud ripe .food_<SUBTYPE> or shed organic biome leaf-litter substrate (22%) for purifiers (delta == 0!)
+        # During .food dips (< 75), mature .flor releases reserves earlier (175 E vs 205 E) for lush food flow.
+        fruit_threshold = 175 if food_total < 75 else FLORA_FRUIT_THRESHOLD
         if (
             flor.energy >= fruit_threshold
-            and local_foods < 10
-            and food_total < 260
+            and local_foods < 14
+            and food_total < 340
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
             from core.validator import BIOME_SUBSTRATE_EXT
-            drop_litter = engine.rng.random() < 0.25 and len(cache.inert_ids) < 110
+            drop_litter = engine.rng.random() < 0.22 and len(cache.inert_ids) < 120
             pkt_e = FLORA_FRUIT_ENERGY
             flor.energy -= pkt_e
             flor.updated_tick = engine.tick

@@ -39,6 +39,7 @@
         this._renderBrowserStats();
         this._renderBackendStats(t);
         this._renderStorageBars(t);
+        this._renderAutoTuner(t);
       } catch (err) {
         global.GodEyeApi.showToast(`Lỗi tải thông số hiệu năng: ${err.message}`, true);
       }
@@ -169,6 +170,29 @@
           <div class="muted" style="margin-bottom:4px">Tải thực thể: <b>${files}</b> / Kỷ Băng Hà <b>${ice}</b> / Trần cứng <b>${maxF}</b> (${fPct.toFixed(1)}%)</div>
           <div class="prog-track"><div class="prog-fill ${files >= 17000 ? "danger" : ""}" style="width:${fPct}%"></div></div>
         </div>
+      `;
+    }
+
+    _renderAutoTuner(t) {
+      const box = document.getElementById("tele-autotuner-box");
+      if (!box) return;
+      const at = t.autotuner || {};
+      const wd = t.watchdog || {};
+      const modeMap = { BALANCED: "🟢 Cân bằng ổn định", TUNING: "🟡 Đang tự điều chỉnh", THROTTLING: "🔴 Đang tiết lưu tài nguyên" };
+      const modeVi = modeMap[at.mode] || "🟢 Đang giám sát";
+      const hist = (at.history || []).slice().reverse().map((h) => `<div class="muted">• Tick ${h.tick}: ${h.summary}</div>`).join("");
+      const wdLine = wd.checked_at
+        ? `Watchdog 24/7: <b>${wd.ok ? "Ổn định" : "Cần kiểm tra"}</b> (${wd.checked_at}) • Ổ đĩa trống: <b>${wd.disk_free_gb ?? "?"} GB</b> (${wd.disk_used_pct ?? "?"}% dùng)`
+        : "Watchdog 24/7: Hoạt động khi triển khai dịch vụ nền trên server.";
+      box.innerHTML = `
+        <div class="kv-grid">
+          <div class="kv-item"><span>Trạng thái Auto-Tuner</span><strong>${modeVi}</strong></div>
+          <div class="kv-item"><span>Tổng lượt tự chỉnh</span><strong>${at.adjustments_total ?? 0} lượt</strong></div>
+          <div class="kv-item"><span>Nhịp Tick / Rơi thức ăn / Đột biến</span><strong>${at.live_tick_rate_ms ?? 50} ms • ${at.live_food_spawn_rate ?? 4}/hang • ${at.live_mutation_rate_pct ?? 3}%</strong></div>
+          <div class="kv-item"><span>Hành động gần nhất</span><strong>${at.last_action || "Ổn định"}</strong></div>
+        </div>
+        <div class="muted">${wdLine}</div>
+        ${hist ? `<div style="margin-top:6px">${hist}</div>` : ""}
       `;
     }
   }

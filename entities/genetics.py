@@ -92,12 +92,12 @@ def _mutate_emergent_traits(
     weighted: list[str] = list(TRAIT_LIMITS.keys())
     if "cell" in exts or cat == "CELL":
         weighted.extend(("ferocity", "ferocity", "antitoxin", "keen_sense"))
-    if cat in ("CRYS", "BONE") or folder_biome in ("HANG", "SAMAC"):
-        weighted.extend(("armor", "armor", "chemosynthesis"))
+    if cat in ("CRYS", "BONE", "MINR") or folder_biome in ("HANG", "SAMAC"):
+        weighted.extend(("armor", "armor", "chemosynthesis", "burrow", "burrow"))
     if cat in ("SPOR", "TOXN", "TOX") or folder_biome == "TUYET":
         weighted.extend(("antitoxin", "antitoxin", "cold_resist", "cold_resist"))
-    if cat in ("ALGA", "NECT") or folder_biome in ("BIEN", "RUNG"):
-        weighted.extend(("keen_sense", "armor"))
+    if cat in ("ALGA", "NECT", "MYCO") or folder_biome in ("BIEN", "RUNG", "DAM"):
+        weighted.extend(("keen_sense", "armor", "photosym", "photosym"))
     if "dung" in exts or (exts & set(INERT_SEED_EXTENSIONS)):
         weighted.extend(("chemosynthesis", "chemosynthesis", "antitoxin"))
 

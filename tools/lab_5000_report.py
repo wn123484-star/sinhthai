@@ -29,6 +29,8 @@ def _snapshot_row(eng: SimulationEngine, tick: int) -> dict[str, Any]:
     s = measure_world_health(eng)
     flor_n = sum(1 for e in eng.cache.entities.values() if e.ext == "flor" and not e.is_dead)
     seed_n = sum(1 for e in eng.cache.entities.values() if e.ext == "seed" and not e.is_dead)
+    myco_n = sum(1 for e in eng.cache.entities.values() if e.ext == "myco" and not e.is_dead)
+    vent_n = sum(1 for e in eng.cache.entities.values() if e.ext == "vent" and not e.is_dead)
     return {
         "tick": tick,
         "season": eng.climate.current_season[:4],
@@ -39,6 +41,8 @@ def _snapshot_row(eng: SimulationEngine, tick: int) -> dict[str, Any]:
         "waste": s.waste_eaters,
         "flor": flor_n,
         "seed": seed_n,
+        "myco": myco_n,
+        "vent": vent_n,
         "food": s.food_count,
         "dung": s.dung_count,
         "inert": s.inert_count,
@@ -104,7 +108,7 @@ def _format_txt_report(data: dict[str, Any]) -> str:
         f"   - So lan tuyet chung (cells == 0): {data['extinction_ticks']} (Moc dau tien: {data['first_extinct_tick']})",
         f"   - Dan so song (Min / TB / Max / Cuoi): {data['min_cells']} / {data['avg_cells']} / {data['max_cells']} / {data['final_cells']}",
         f"   - Co cau cuoi: An co={data['final_row']['herb']} | An thit={data['final_row']['pred']} | Don xac={data['final_row']['scav']} | Loc rac={data['final_row']['waste']}",
-        f"   - He thuc vat & hat mam cuoi: .flor={data['final_row']['flor']} | .seed={data['final_row']['seed']} | Hang={data['final_row']['caves']} (Tang sau max: L{data['max_lvl']})",
+        f"   - He sinh quyen cuoi: .flor={data['final_row']['flor']} | .myco={data['final_row']['myco']} | .vent={data['final_row']['vent']} | .seed={data['final_row']['seed']} | Hang={data['final_row']['caves']} (Tang sau max: L{data['max_lvl']})",
         f"   - Ty le ton tai tung bac (% so moc 50t): An co={data['guild_alive_pct']['herb']}% | An thit={data['guild_alive_pct']['pred']}% | Don xac={data['guild_alive_pct']['scav']}% | Loc rac={data['guild_alive_pct']['waste']}%",
         f"   - Moc tick dau tien moi bac ve 0: {data['guild_zero_first']}",
         f"   - Diem suc khoe (TB / Cuoi): {data['avg_score']}/100 / {data['final_row']['score']}/100 | Shannon H' cuoi: {data['final_row']['shannon']}",

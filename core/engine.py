@@ -206,6 +206,15 @@ class SimulationEngine:
         virus_mult = self.settings.physics.virus_bmr_multiplier
         entities = self.cache.entities
 
+        symbiotic_fids = {
+            e.folder_id for e in entities.values()
+            if not e.is_dead and e.ext in ("flor", "myco")
+        }
+        warm_fids = {
+            e.folder_id for e in entities.values()
+            if not e.is_dead and e.ext == "vent"
+        }
+
         for eid in list(self.cache.live_cell_ids):
             ent = entities.get(eid)
             if ent is None or ent.ext != "cell" or ent.is_dead:
@@ -215,9 +224,15 @@ class SimulationEngine:
             dna = ent.get_dna()
             traits = dna.get("traits") or {}
             clim_mult = climate.bmr_multiplier
-            if clim_mult > 1 and int(traits.get("cold_resist", 0)) >= 1 and climate.season == "WINTER":
+            if clim_mult > 1 and climate.season == "WINTER" and (int(traits.get("cold_resist", 0)) >= 1 or ent.folder_id in warm_fids):
                 clim_mult = 1
-            eff_bmr = max(1, ent.bmr * clim_mult * v_mult * ice_mult)
+            raw_bmr = ent.bmr
+            if int(traits.get("photosym", 0)) >= 1 and ent.folder_id in symbiotic_fids:
+                raw_bmr = max(1, raw_bmr - 1)
+            f_cur = self.cache.folders.get(ent.folder_id)
+            if int(traits.get("burrow", 0)) >= 1 and f_cur is not None and f_cur.level >= 3:
+                raw_bmr = max(1, raw_bmr - 1)
+            eff_bmr = max(1, raw_bmr * clim_mult * v_mult * ice_mult)
             paid = min(ent.energy, eff_bmr)
             ent.energy -= paid
             ent.updated_tick = self.tick
@@ -1088,6 +1103,9 @@ class SimulationEngine:
         if any(getattr(h, "__name__", "") == "step_biosphere" for h in self.maintenance_hooks):
             from entities.biosphere import seed_initial_flora
             seed_initial_flora(self, tick=0)
+        if any(getattr(h, "__name__", "") == "step_symbiosis" for h in self.maintenance_hooks):
+            from entities.symbiosis import seed_initial_symbiosis
+            seed_initial_symbiosis(self, tick=0)
         self.cache.log_event(
             0,
             "RESET",

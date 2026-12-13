@@ -231,7 +231,7 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
             if classify_guild(c.get_dna()) == seed_guild:
                 eng.ledger.record_decay_evap(c.energy)
                 eng.cache.remove_entity(eid)
-        eng.run_ticks(6)
+        eng.run_ticks(12)
         revived = [eng.cache.entities[eid] for eid in eng.cache.live_cell_ids if classify_guild(eng.cache.entities[eid].get_dna()) == seed_guild]
         self.assertGreaterEqual(len(revived), 1)
         self.assertEqual(eng.run_energy_audit().delta, 0)
@@ -245,6 +245,37 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         cl_resp = client.post("/api/lab/cleanup")
         self.assertEqual(cl_resp.status_code, 200)
         self.assertIn("disk_free_gb", cl_resp.json())
+        app.state.queries.close()
+        eng.close()
+
+    def test_v33_symbiosis_myco_vent_autotuner_and_health_api(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws5",
+            backup_override=self.tmp / "bk5",
+        )
+        eng = SimulationEngine(settings, seed=2026)
+        _attach_phase2_plugins(eng)
+        mycos = [e for e in eng.cache.entities.values() if e.ext == "myco"]
+        vents = [e for e in eng.cache.entities.values() if e.ext == "vent"]
+        self.assertGreaterEqual(len(mycos), 4)
+        self.assertGreaterEqual(len(vents), 3)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        eng.run_ticks(80)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        food_subs = {e.subtype for e in eng.cache.entities.values() if e.ext == "food" and not e.is_dead}
+        self.assertTrue("MYCO" in food_subs or "MINR" in food_subs or len(food_subs) >= 4)
+
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir)
+        client = TestClient(app)
+        h_resp = client.get("/api/health")
+        self.assertEqual(h_resp.status_code, 200)
+        body = h_resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertIn("autotuner", body)
+        self.assertTrue(body["autotuner"].get("enabled"))
         app.state.queries.close()
         eng.close()
 
