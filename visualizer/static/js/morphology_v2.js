@@ -197,6 +197,40 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (ext === "flor") {
+      // Living Primary Producer Flora patch (pulsing 5-petal emerald flora)
+      const pulse = 0.9 + 0.14 * Math.sin(timeSec * 2.2 + x * 0.05);
+      const fr = r * 1.35 * pulse;
+      ctx.fillStyle = "rgba(16, 185, 129, 0.28)";
+      ctx.beginPath();
+      ctx.arc(0, 0, fr * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#10b981";
+      for (let i = 0; i < 5; i++) {
+        const a = (Math.PI * 2 * i) / 5 + timeSec * 0.25;
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(a) * fr * 0.55, Math.sin(a) * fr * 0.55, fr * 0.52, fr * 0.30, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#a7f3d0";
+      ctx.beginPath();
+      ctx.arc(0, 0, fr * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (ext === "seed") {
+      // Cryptobiosis Dormant Seed Bank cyst (amber glowing hexagon)
+      ctx.fillStyle = "rgba(251, 191, 36, 0.85)";
+      ctx.strokeStyle = "#fef3c7";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * i) / 3;
+        const sr = r * 1.05;
+        if (i === 0) ctx.moveTo(Math.cos(a) * sr, Math.sin(a) * sr);
+        else ctx.lineTo(Math.cos(a) * sr, Math.sin(a) * sr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
     } else if (ext === "pher") {
       ctx.fillStyle = "rgba(45, 212, 191, 0.32)";
       ctx.beginPath();

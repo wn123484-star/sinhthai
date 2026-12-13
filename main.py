@@ -54,6 +54,15 @@ def _attach_phase2_plugins(engine: SimulationEngine) -> object | None:
     except ImportError:
         pass
     try:
+        from entities.biosphere import seed_initial_flora, step_biosphere
+        if engine.tick == 0 and not any(e.ext == "flor" for e in engine.cache.entities.values()):
+            seed_initial_flora(engine, tick=0)
+            engine.cache.pending_meta["ledger"] = engine._ledger_json()
+            engine.db.flush_cache(engine.cache)
+        engine.maintenance_hooks.append(step_biosphere)
+    except ImportError:
+        pass
+    try:
         from entities.genetics import handle_reproduction
         engine.reproduce_hook = handle_reproduction
     except ImportError:

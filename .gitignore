@@ -29,12 +29,17 @@ Ecosystem_Backup/*
 # Runtime entity extensions (safety net if accidentally created outside workspace)
 *.cell
 *.food
+*.flor
+*.seed
 *.dung
 *.pher
 *.virx
 *.dfhd
 *.toxn
 *.bone
+
+# Runtime lab text reports (auto-regenerated in local reports/ for GodEye download)
+reports/
 
 # OS & IDE
 .DS_Store

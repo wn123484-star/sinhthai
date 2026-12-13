@@ -94,7 +94,9 @@ def run_full_10k_stress(ticks: int = 10000) -> dict[str, object]:
             "energy_delta": audit.delta,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
+        cleanup_temp_path(tmp)
+        sweep_stale_lab_temps()
 
 
 if __name__ == "__main__":

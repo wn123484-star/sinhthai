@@ -115,7 +115,7 @@ def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
     digest = list(dna.get("digest", []))
     toxic_cost = 1 if dna.get("toxic_hash") else 0
     traits = normalize_traits(dna.get("traits"))
-    trait_cost = sum(traits.values()) // 3
+    trait_cost = sum(traits.values()) // 3 + (2 if traits.get("armor", 0) >= 3 else 0)
 
     logical_len = len(fast_dumps(dna, sort_keys=True))
     complexity_cost = logical_len // 220
@@ -133,7 +133,7 @@ def classify_diet_role(digest: list[str]) -> str:
     exts = {d.lstrip(".") for d in digest}
     if "cell" in exts:
         return "predator"
-    if any(ext not in {"food", "cell", "pher", "virx"} for ext in exts):
+    if any(ext not in {"food", "cell", "pher", "virx", "flor", "seed"} for ext in exts):
         return "scavenger"
     return "herbivore"
 
@@ -143,7 +143,7 @@ def classify_guild(dna: dict[str, Any]) -> str:
     exts = {d.lstrip(".") for d in dna.get("digest", [".food"])}
     if "cell" in exts:
         return "predator"
-    if any(ext not in {"food", "cell", "dung", "pher", "virx"} for ext in exts):
+    if any(ext not in {"food", "cell", "dung", "pher", "virx", "flor", "seed"} for ext in exts):
         return "waste_eater"
     if "dung" in exts:
         return "scavenger"

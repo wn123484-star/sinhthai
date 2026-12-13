@@ -96,7 +96,8 @@ def test_ice_age_19k_surge() -> dict[str, object]:
             "energy_delta": audit.delta,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path
+        cleanup_temp_path(tmp)
 
 
 def test_sha256_tamper_10_cells() -> dict[str, object]:
@@ -132,7 +133,8 @@ def test_sha256_tamper_10_cells() -> dict[str, object]:
             "energy_delta": audit.delta,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path
+        cleanup_temp_path(tmp)
 
 
 def test_buffer_wasteland_and_recovery() -> dict[str, object]:
@@ -210,13 +212,16 @@ def test_buffer_wasteland_and_recovery() -> dict[str, object]:
             "energy_delta": audit.delta,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path
+        cleanup_temp_path(tmp)
 
 
 def run_all_catastrophe_labs() -> dict[str, object]:
+    from tools.cleanup_lab import sweep_stale_lab_temps
     ice = test_ice_age_19k_surge()
     tamper = test_sha256_tamper_10_cells()
     resilience = test_buffer_wasteland_and_recovery()
+    sweep_stale_lab_temps()
     passed = bool(ice["passed"] and tamper["passed"] and resilience["passed"])
     return {"passed": passed, "ice_age": ice, "sha_tamper": tamper, "resilience": resilience}
 

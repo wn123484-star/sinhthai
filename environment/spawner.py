@@ -243,14 +243,16 @@ class Spawner:
 
         hunger_boost = 0
         energy_bonus = 0
-        if n_herb < 16 or food_now < 45 or (n_cells > 0 and avg_e < 110):
+        if n_herb < 18 or food_now < max(55, n_herb * 2) or (n_cells > 0 and avg_e < 110):
             hunger_boost = 1
             energy_bonus = 20
-        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(60, n_herb * 2):
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(70, n_herb * 2):
             hunger_boost = 1
             energy_bonus = 15
-        if n_herb >= 30:
-            return 1, max(105, base_e - 15)
+        if n_herb >= 44 and food_now >= 65:
+            return 0, base_e
+        if n_herb >= 30 and food_now >= 45:
+            return 1, max(105, base_e - 10)
         cap_pkt = 2
         return min(cap_pkt, base_count + hunger_boost), min(160, base_e + energy_bonus)
 
@@ -306,7 +308,7 @@ class Spawner:
                     if eid in cache.entities and ".food" in cache.entities[eid].get_dna().get("digest", [])
                 )
                 food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
-                cave_quota = 1 if n_herb >= 42 else (2 if n_herb >= 30 else (5 if food_now < 55 else 4))
+                cave_quota = 2 if n_herb >= 32 else (5 if food_now < max(55, n_herb * 2) else 4)
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
                     sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")

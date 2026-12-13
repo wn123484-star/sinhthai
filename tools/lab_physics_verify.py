@@ -88,7 +88,9 @@ def run_lab_physics(ticks: int = 1000) -> dict[str, object]:
             "wall_blocked": wall_blocked,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
+        cleanup_temp_path(tmp)
+        sweep_stale_lab_temps()
 
 
 if __name__ == "__main__":

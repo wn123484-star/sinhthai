@@ -4,6 +4,8 @@
 
   const MATTER_NAMES_VI = {
     food: "Tinh thể Thức ăn (.food)",
+    flor: "Cụm Thực vật Tự dưỡng (.flor)",
+    seed: "Bào tử Ngủ đông Cryptobiosis (.seed)",
     dung: "Chất thải Hữu cơ (.dung)",
     virx: "Thực khuẩn thể Virus (.virx)",
     pher: "Đám mây Mùi Pheromone (.pher)",

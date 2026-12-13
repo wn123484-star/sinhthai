@@ -197,6 +197,57 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         app.state.queries.close()
         eng.close()
 
+    def test_v32_living_biosphere_flora_seed_and_lab_api(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws4",
+            backup_override=self.tmp / "bk4",
+        )
+        eng = SimulationEngine(settings, seed=2026)
+        _attach_phase2_plugins(eng)
+        floras_init = [e for e in eng.cache.entities.values() if e.ext == "flor"]
+        self.assertGreaterEqual(len(floras_init), 6)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        # Boost one herbivore to encyst a dormant .seed, then run ticks to verify fruiting + germination + delta==0
+        sample_cell = next(eng.cache.entities[eid] for eid in eng.cache.live_cell_ids)
+        sample_cell.energy += 200
+        eng.ledger.record_spawn(200)
+        eng.cache.mark_entity_dirty(sample_cell.entity_id)
+
+        eng.run_ticks(60)
+        seeds_now = [e for e in eng.cache.entities.values() if e.ext == "seed" and not e.is_dead]
+        floras_now = [e for e in eng.cache.entities.values() if e.ext == "flor" and not e.is_dead]
+        self.assertGreaterEqual(len(floras_now), 6)
+        self.assertGreaterEqual(len(seeds_now), 1)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        # Force germination by wiping live cells of the seed's guild while keeping food present
+        seed_ent = seeds_now[0]
+        seed_guild = classify_guild(seed_ent.get_dna())
+        for eid in list(eng.cache.live_cell_ids):
+            c = eng.cache.entities[eid]
+            if classify_guild(c.get_dna()) == seed_guild:
+                eng.ledger.record_decay_evap(c.energy)
+                eng.cache.remove_entity(eid)
+        eng.run_ticks(6)
+        revived = [eng.cache.entities[eid] for eid in eng.cache.live_cell_ids if classify_guild(eng.cache.entities[eid].get_dna()) == seed_guild]
+        self.assertGreaterEqual(len(revived), 1)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        # Verify v3.2 Lab Status & Cleanup REST endpoints
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir)
+        client = TestClient(app)
+        st_resp = client.get("/api/lab/status")
+        self.assertEqual(st_resp.status_code, 200)
+        self.assertIn("running", st_resp.json())
+        cl_resp = client.post("/api/lab/cleanup")
+        self.assertEqual(cl_resp.status_code, 200)
+        self.assertIn("disk_free_gb", cl_resp.json())
+        app.state.queries.close()
+        eng.close()
+
 
 if __name__ == "__main__":
     unittest.main()

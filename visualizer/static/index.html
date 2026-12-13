@@ -122,6 +122,8 @@
                 <span><i class="lg-dot herb"></i> Ăn cỏ</span>
                 <span><i class="lg-dot pred"></i> Ăn thịt</span>
                 <span><i class="lg-dot scav"></i> Dọn rác</span>
+                <span><i class="lg-dot" style="background:#10b981"></i> Thực vật .flor</span>
+                <span><i class="lg-dot" style="background:#fbbf24"></i> Bào tử .seed</span>
                 <span><i class="lg-dot food"></i> Thức ăn .food</span>
                 <span><i class="lg-dot dung"></i> Phân rã .dung</span>
                 <span><i class="lg-dot virx"></i> Vi-rút .virx</span>
@@ -322,6 +324,24 @@
                 <label>Gói thức ăn / hang: <input id="inp-tune-food" type="number" min="0" max="20" value="3" class="num-input" /></label>
                 <button id="btn-apply-tuning" class="btn-ctl primary">💾 Áp dụng tham số sống</button>
               </div>
+            </div>
+
+            <div class="glass-card">
+              <div class="card-head">
+                <h3>🧪 Lab Chạy Nhanh 5.000 Ticks (.txt) &amp; Dọn Rác Ổ Cứng</h3>
+                <button id="btn-lab-cleanup" class="btn-ctl">🧹 Dọn Rác Lab Ngay</button>
+              </div>
+              <p class="muted">Chạy kiểm định 5.000 ticks trên RAM (0 mòn SSD), xuất báo cáo <code>reports/lab_5000_report.txt</code> đầy đủ chỉ số loài/đồ ăn/năng lượng và tự động xóa 100% thư mục tạm sau khi xong.</p>
+              <div class="form-col">
+                <label class="chk-row"><input id="chk-lab-gov" type="checkbox" checked /> Bật Governor Tự Kiểm Thử (bỏ tích để test Thuần tự nhiên)</label>
+                <label>Seed mô phỏng: <input id="inp-lab-seed" type="number" value="2026" class="num-input" /></label>
+              </div>
+              <div class="toolbar">
+                <button id="btn-run-lab5000" class="btn-ctl primary">⏩ Chạy Lab 5.000 Ticks (.txt)</button>
+                <a id="lnk-download-lab-txt" href="/api/lab/report/download" class="btn-ctl accent" target="_blank">📄 Tải Báo Cáo .txt</a>
+                <span id="lab5k-status" class="muted">Sẵn sàng</span>
+              </div>
+              <pre id="lab5k-preview" style="max-height:240px;overflow:auto;font-size:11px;line-height:1.35;margin-top:8px;padding:8px;border-radius:8px;background:rgba(15,23,42,0.55);white-space:pre;"></pre>
             </div>
 
             <div class="glass-card">

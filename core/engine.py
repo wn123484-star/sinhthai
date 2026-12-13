@@ -1085,6 +1085,9 @@ class SimulationEngine:
             custom_dnas=custom_dnas or None,
             seed_count=int(seed_count) if seed_count else None,
         )
+        if any(getattr(h, "__name__", "") == "step_biosphere" for h in self.maintenance_hooks):
+            from entities.biosphere import seed_initial_flora
+            seed_initial_flora(self, tick=0)
         self.cache.log_event(
             0,
             "RESET",

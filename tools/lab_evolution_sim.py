@@ -86,7 +86,9 @@ def run_evolution_lab(ticks: int = 5000, seed: int = 2026) -> dict[str, object]:
             "energy_actual": audit.actual,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
+        cleanup_temp_path(tmp)
+        sweep_stale_lab_temps()
 
 
 if __name__ == "__main__":

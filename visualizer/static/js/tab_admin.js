@@ -110,10 +110,61 @@
 
       const evFilter = document.getElementById("sel-event-filter");
       if (evFilter) evFilter.onchange = () => this.refreshEvents();
+
+      this._bindLab5000Controls();
+    }
+
+    _bindLab5000Controls() {
+      const runBtn = document.getElementById("btn-run-lab5000");
+      const cleanBtn = document.getElementById("btn-lab-cleanup");
+      if (cleanBtn) {
+        cleanBtn.onclick = async () => {
+          try {
+            const res = await fetch("/api/lab/cleanup", { method: "POST" }).then((r) => r.json());
+            global.GodEyeApi.showToast(`Đã dọn ${res.removed_items} mục tạm (${res.freed_mb} MB) • Ổ C còn ${res.disk_free_gb} GB`);
+          } catch (err) {
+            global.GodEyeApi.showToast(err.message, true);
+          }
+        };
+      }
+      if (runBtn) {
+        runBtn.onclick = async () => {
+          const govOn = document.getElementById("chk-lab-gov")?.checked !== false;
+          const seedVal = Number(document.getElementById("inp-lab-seed")?.value || 2026);
+          try {
+            const res = await fetch("/api/lab/run-5000", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ticks: 5000, seed: seedVal, governor_enabled: govOn }),
+            }).then((r) => r.json());
+            global.GodEyeApi.showToast(res.started ? "Đang chạy Lab 5.000 ticks + tự dọn rác sau khi xong..." : (res.detail || "Lab đang chạy"));
+            this._pollLab5000();
+          } catch (err) {
+            global.GodEyeApi.showToast(err.message, true);
+          }
+        };
+      }
+    }
+
+    async _pollLab5000() {
+      try {
+        const st = await fetch("/api/lab/status").then((r) => r.json());
+        const statusEl = document.getElementById("lab5k-status");
+        const preEl = document.getElementById("lab5k-preview");
+        if (statusEl) {
+          statusEl.textContent = st.running
+            ? `⏳ Đang chạy ${st.ticks} ticks (${st.elapsed_s}s)...`
+            : (st.error ? `❌ Lỗi: ${st.error}` : (st.report_exists ? "✅ Đã có báo cáo .txt mới nhất" : "Sẵn sàng"));
+        }
+        if (preEl && st.report_text) preEl.textContent = st.report_text;
+        if (st.running) setTimeout(() => this._pollLab5000(), 1800);
+      } catch (_err) {
+        // Ignore transient poll errors
+      }
     }
 
     async refresh() {
-      await Promise.all([this.refreshSnapshots(), this.refreshEvents()]);
+      await Promise.all([this.refreshSnapshots(), this.refreshEvents(), this._pollLab5000()]);
     }
 
     async refreshSnapshots() {

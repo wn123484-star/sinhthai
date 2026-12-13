@@ -33,9 +33,9 @@ def _resolve_armor_bruise(
     predator: EntityRecord,
     prey: EntityRecord,
 ) -> None:
-    """Armored prey survives weaker predator jaws, losing 25% energy cleanly (delta == 0). # [ALIFE-V3-INTERACTION]"""
+    """Armored prey survives weaker predator jaws, losing 35% energy cleanly (delta == 0). # [ALIFE-V3-INTERACTION]"""
     phys = engine.settings.physics
-    bruise = max(8, prey.energy // 4)
+    bruise = max(12, (prey.energy * 35) // 100)
     bruise = min(prey.energy - 4, bruise)
     if bruise <= 0:
         return
@@ -126,9 +126,25 @@ def handle_eat_interaction(
             if antitoxin == 0:
                 return True  # Naive predator (antitoxin=0) recoils & prey escapes; antitoxin=1 endures reduced toxin to finish hunt
 
+        # Holling Type-III Natural Flora Prey Refuge: thriving .flor bushes shelter the last 1-2 prey in a cave
+        f_eids = engine.cache.folder_entities.get(src.folder_id, ())
+        has_lush_flora = any(
+            eid in engine.cache.entities and engine.cache.entities[eid].ext == "flor" and engine.cache.entities[eid].energy >= 120
+            for eid in f_eids
+        )
+        if has_lush_flora:
+            prey_here = sum(
+                1 for eid in f_eids
+                if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
+                and not engine.cache.entities[eid].is_dead and ".cell" not in engine.cache.entities[eid].get_dna().get("digest", [])
+            )
+            if prey_here <= 2 and engine.rng.random() < 0.55:
+                engine.cache.push_fx({"type": "FLORA_HIDE", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
+                return True
+
         prey_armor = int((dst_dna.get("traits") or {}).get("armor", 0))
         pred_ferocity = int(src_traits.get("ferocity", 0))
-        if prey_armor > pred_ferocity and dst.energy > 28:
+        if prey_armor > pred_ferocity and dst.energy > 45:
             _resolve_armor_bruise(engine, src, dst)
             return True
 

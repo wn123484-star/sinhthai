@@ -16,6 +16,7 @@ from core.config import load_settings
 from core.engine import SimulationEngine
 from core.homeostasis import REGIME_CRISIS, REGIME_SELF_TEST, measure_world_health
 from main import _attach_phase2_plugins
+from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
 
 
 def _apply_lab_shock(eng: SimulationEngine, t: int) -> None:
@@ -136,7 +137,8 @@ def run_v3_homeostasis_lab(total_ticks: int = 3200, *, seed: int = 2026) -> dict
             "sample_checkpoints": [g for g in guild_snapshots if g["tick"] in (500, 1000, 1400, 2000, 2600, total_ticks)],
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        cleanup_temp_path(tmp)
+        sweep_stale_lab_temps()
 
 
 if __name__ == "__main__":

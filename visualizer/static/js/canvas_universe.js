@@ -566,8 +566,8 @@
             global.MorphologyV2.drawNonCellEntity(ctx, pos.x, pos.y, 4.2, ext, isInert, timeSec, eid === this.selectedEntityId);
           } else {
             ctx.beginPath();
-            ctx.arc(pos.x, pos.y, ext === "virx" ? 3.2 : 2.3, 0, Math.PI * 2);
-            ctx.fillStyle = ext === "food" ? "#38bdf8" : (ext === "dung" ? "#a16207" : (ext === "virx" ? "#f43f5e" : (isInert ? "#c084fc" : "#2dd4bf")));
+            ctx.arc(pos.x, pos.y, ext === "flor" ? 4.2 : (ext === "seed" ? 3.4 : (ext === "virx" ? 3.2 : 2.3)), 0, Math.PI * 2);
+            ctx.fillStyle = ext === "food" ? "#38bdf8" : (ext === "flor" ? "#10b981" : (ext === "seed" ? "#fbbf24" : (ext === "dung" ? "#a16207" : (ext === "virx" ? "#f43f5e" : (isInert ? "#c084fc" : "#2dd4bf")))));
             ctx.fill();
           }
         }

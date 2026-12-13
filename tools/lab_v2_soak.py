@@ -150,7 +150,9 @@ def run_v2_soak(*, ticks: int = 3000) -> dict[str, object]:
             "deltas": [delta_p1, delta_p2, p34["delta_p3"], p34["delta_p4"]],
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
+        cleanup_temp_path(tmp)
+        sweep_stale_lab_temps()
 
 
 if __name__ == "__main__":

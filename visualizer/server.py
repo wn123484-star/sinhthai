@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,6 +25,7 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "SET_CLIMATE",
     "TRIGGER_ICE_AGE",
     "COLLAPSE_FOLDER",
+    "RESCUE_STRANDED",
     "SNAPSHOT_NOW",
     "RESET_UNIVERSE",
     "RESEED_GENESIS",
@@ -35,6 +37,7 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "REVIVE_BEST_ELITE",
 })
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+REPORT_PATH = Path(__file__).resolve().parent.parent / "reports" / "lab_5000_report.txt"
 
 
 def _enqueue_command_body(queries: GodEyeQueries, body: dict[str, Any]) -> dict[str, Any]:
@@ -165,6 +168,62 @@ def _register_v2_routes(app: FastAPI, queries: GodEyeQueries) -> None:
     @app.post("/api/commands")
     def api_commands(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return _enqueue_command_body(queries, body)
+
+    _register_lab_routes(app)
+
+
+def _register_lab_routes(app: FastAPI) -> None:
+    """Register non-blocking 5,000-tick .txt lab runner & post-lab disk cleanup routes. # [ALIFE-V32-LAB5K]"""
+    app.state.lab_state = {"running": False, "started_at": 0.0, "ticks": 5000, "error": "", "summary": None}
+
+    @app.post("/api/lab/run-5000")
+    def api_lab_run_5000(body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+        st = app.state.lab_state
+        if st["running"]:
+            return {"started": False, "running": True, "detail": "Lab 5.000 ticks đang chạy nền..."}
+        ticks = max(250, min(10000, int(body.get("ticks", 5000))))
+        seed = int(body.get("seed", 2026))
+        gov_on = bool(body.get("governor_enabled", True))
+        st.update({"running": True, "started_at": time.perf_counter(), "ticks": ticks, "error": "", "summary": None})
+
+        def _worker() -> None:
+            try:
+                from tools.lab_5000_report import run_5000_tick_lab
+                res = run_5000_tick_lab(ticks=ticks, seed=seed, governor_enabled=gov_on, output_path=REPORT_PATH)
+                st["summary"] = {
+                    "ticks": res["ticks"], "final_cells": res["final_cells"], "avg_food": res["avg_food"],
+                    "food_shortage_pct": res["food_shortage_pct"], "scarce_food_pct": res["scarce_food_pct"],
+                    "bio_shortage_pct": res["bio_shortage_pct"], "avg_score": res["avg_score"],
+                    "delta": res["energy"]["delta"], "cleanup": res["cleanup"],
+                }
+            except Exception as exc:
+                st["error"] = str(exc)
+            finally:
+                st["running"] = False
+
+        threading.Thread(target=_worker, name="lab-5000-worker", daemon=True).start()
+        return {"started": True, "running": True, "ticks": ticks, "seed": seed, "governor_enabled": gov_on}
+
+    @app.get("/api/lab/status")
+    def api_lab_status() -> dict[str, Any]:
+        st = app.state.lab_state
+        elapsed = round(time.perf_counter() - st["started_at"], 1) if st["running"] and st["started_at"] else 0.0
+        text = REPORT_PATH.read_text(encoding="utf-8") if REPORT_PATH.is_file() else ""
+        return {
+            "running": st["running"], "elapsed_s": elapsed, "ticks": st["ticks"], "error": st["error"],
+            "summary": st["summary"], "report_exists": bool(text), "report_path": str(REPORT_PATH), "report_text": text,
+        }
+
+    @app.get("/api/lab/report/download")
+    def api_lab_download() -> FileResponse:
+        if not REPORT_PATH.is_file():
+            raise HTTPException(status_code=404, detail="Chưa có tệp báo cáo Lab 5.000 ticks (.txt)")
+        return FileResponse(str(REPORT_PATH), filename="lab_5000_report.txt", media_type="text/plain; charset=utf-8")
+
+    @app.post("/api/lab/cleanup")
+    def api_lab_cleanup() -> dict[str, Any]:
+        from tools.cleanup_lab import sweep_stale_lab_temps
+        return sweep_stale_lab_temps()
 
 
 def _register_ws_route(app: FastAPI, queries: GodEyeQueries, db_path: Path, ws_interval_ms: int) -> None:
