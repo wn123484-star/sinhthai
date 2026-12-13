@@ -20,7 +20,7 @@ from core.config import load_settings
 from core.engine import SimulationEngine
 from core.homeostasis import measure_world_health
 from core.validator import fast_loads
-from entities.creature import classify_guild
+from entities.creature import classify_guild, compute_cognitive_iq
 from main import _attach_phase2_plugins
 from tools.cleanup_lab import cleanup_temp_path, sweep_stale_lab_temps
 
@@ -31,6 +31,12 @@ def _snapshot_row(eng: SimulationEngine, tick: int) -> dict[str, Any]:
     seed_n = sum(1 for e in eng.cache.entities.values() if e.ext == "seed" and not e.is_dead)
     myco_n = sum(1 for e in eng.cache.entities.values() if e.ext == "myco" and not e.is_dead)
     vent_n = sum(1 for e in eng.cache.entities.values() if e.ext == "vent" and not e.is_dead)
+    live_dnas = [eng.cache.entities[eid].get_dna() for eid in eng.cache.live_cell_ids if eid in eng.cache.entities]
+    iqs = [compute_cognitive_iq(d) for d in live_dnas]
+    avg_iq = round(sum(iqs) / max(1, len(iqs)), 1) if iqs else 0.0
+    max_iq = max(iqs) if iqs else 0
+    avg_vis = round(sum(int(d.get("vision", 0)) for d in live_dnas) / max(1, len(live_dnas)), 2) if live_dnas else 0.0
+    avg_blen = round(sum(len(d.get("brain", [])) for d in live_dnas) / max(1, len(live_dnas)), 1) if live_dnas else 0.0
     return {
         "tick": tick,
         "season": eng.climate.current_season[:4],
@@ -43,6 +49,10 @@ def _snapshot_row(eng: SimulationEngine, tick: int) -> dict[str, Any]:
         "seed": seed_n,
         "myco": myco_n,
         "vent": vent_n,
+        "avg_iq": avg_iq,
+        "max_iq": max_iq,
+        "avg_vis": avg_vis,
+        "avg_blen": avg_blen,
         "food": s.food_count,
         "dung": s.dung_count,
         "inert": s.inert_count,
@@ -121,7 +131,8 @@ def _format_txt_report(data: dict[str, Any]) -> str:
         f"   - Tong NL nap (E_init + E_spawn): {eb['in_total']} | NL hien tai: {eb['cur_E']} | Sai so Delta: {eb['delta']}",
         f"   - Ty le tieu thu NL (%): BMR={eb['bmr_pct']}% | Met moi AP={eb['fatigue_pct']}% | Hao hut tieu hoa={eb['digest_loss_pct']}% | Doc to={eb['poison_pct']}% | Pher={eb['pher_pct']}% | Tran={eb['overflow_pct']}% | TTL={eb['ttl_evap_pct']}% | Phan ra={eb['decay_evap_pct']}%",
         "",
-        "3. TIEN HOA, GOVERNOR TU KIEM THU & THUOC TINH MOI",
+        "3. TIEN HOA, TRI TUE IQ, GOVERNOR TU KIEM THU & THUOC TINH MOI",
+        f"   - Chi so Tri tue IQ cuoi (TB / Max): {data['final_row']['avg_iq']} / {data['final_row']['max_iq']} | Thi giac TB: {data['final_row']['avg_vis']} | Do dai nao TB: {data['final_row']['avg_blen']} lenh",
         f"   - Loai xac nhan: {data['confirmed_species']} / Tong dong gen: {data['total_species']} | Hoa thach: {data['fossils']} | Elite Hall: {data['elites']}",
         f"   - Thuoc tinh noi sinh dang song: {data['live_traits']}",
     ]

@@ -142,8 +142,17 @@ def handle_eat_interaction(
                 engine.cache.push_fx({"type": "FLORA_HIDE", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
                 return True
 
+        # Cognitive Arms Race: higher-vision prey dodge blind hunters; high-IQ hunters outsmart low-IQ armored prey (delta == 0)
+        pred_vis = int(src_dna.get("vision", 0))
+        prey_vis = int(dst_dna.get("vision", 0))
+        if prey_vis >= 2 and prey_vis > pred_vis and engine.rng.random() < 0.24:
+            engine.cache.push_fx({"type": "FLORA_HIDE", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
+            return True
+
         prey_armor = int((dst_dna.get("traits") or {}).get("armor", 0))
         pred_ferocity = int(src_traits.get("ferocity", 0))
+        if pred_vis >= 2 and ("HUNT_PREY" in src_dna.get("brain", []) or "IF_NO_FOOD" in src_dna.get("brain", [])):
+            pred_ferocity += 1
         if prey_armor > pred_ferocity and dst.energy > 45:
             _resolve_armor_bruise(engine, src, dst)
             return True

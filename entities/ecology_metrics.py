@@ -9,7 +9,7 @@ from collections import Counter
 from typing import Any
 
 from core.validator import CORE_EXTENSIONS
-from entities.creature import classify_diet_role
+from entities.creature import CONDITIONAL_GATES, classify_diet_role, compute_cognitive_iq
 
 
 def _shannon_diversity(species_counts: dict[str, int]) -> tuple[float, float]:
@@ -68,6 +68,7 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
     brain_rep_sp: dict[str, str] = {}
     trait_counts: Counter[str] = Counter()
     sum_v = sum_ap = sum_eff = sum_blen = toxic_c = dig_c = sum_gen = max_gen = 0
+    sum_iq = max_iq = smart_c = coop_c = 0
 
     for r in cell_rows:
         sh = r["species_hash"] or "UNKNOWN"
@@ -90,6 +91,13 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             toxic_c += 1
         if "DIG" in brain:
             dig_c += 1
+        iq = compute_cognitive_iq(dna)
+        sum_iq += iq
+        max_iq = max(max_iq, iq)
+        if any(op in CONDITIONAL_GATES for op in brain):
+            smart_c += 1
+        if "SHARE_KIN" in brain or "TEND_FLORA" in brain:
+            coop_c += 1
         for tk, tv in (dna.get("traits") or {}).items():
             if int(tv or 0) > 0:
                 trait_counts[tk] += 1
@@ -113,6 +121,10 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             "avg_max_ap": round(sum_ap / n, 2) if n else 0.0,
             "avg_efficiency_pct": round(sum_eff / n, 1) if n else 0.0,
             "avg_brain_len": round(sum_blen / n, 2) if n else 0.0,
+            "avg_iq": round(sum_iq / n, 1) if n else 0.0,
+            "max_iq": max_iq,
+            "conditional_brain_pct": round((smart_c * 100.0) / n, 1) if n else 0.0,
+            "cooperative_pct": round((coop_c * 100.0) / n, 1) if n else 0.0,
             "toxic_pct": round((toxic_c * 100.0) / n, 1) if n else 0.0,
             "dig_gene_pct": round((dig_c * 100.0) / n, 1) if n else 0.0,
             "traits_cells_pct": round((sum(trait_counts.values()) * 100.0) / max(1, n), 1) if n else 0.0,

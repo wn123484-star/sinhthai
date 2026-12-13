@@ -1,7 +1,7 @@
 services:
   alife-engine:
     build: .
-    image: alife-ecosystem:v3.3
+    image: alife-ecosystem:v4.0
     container_name: alife-engine
     command: ["python", "main.py", "--config", "settings.server.json", "--auto-recover", "--ticks", "0"]
     volumes:
@@ -15,7 +15,7 @@ services:
       - TZ=Asia/Ho_Chi_Minh
     restart: unless-stopped
     stop_grace_period: 25s
-    mem_limit: 320m
+    mem_limit: 380m
     cpus: 0.65
     logging:
       driver: "json-file"
@@ -24,7 +24,7 @@ services:
         max-file: "3"
 
   alife-godeye:
-    image: alife-ecosystem:v3.3
+    image: alife-ecosystem:v4.0
     container_name: alife-godeye
     depends_on:
       - alife-engine
@@ -42,7 +42,7 @@ services:
       - TZ=Asia/Ho_Chi_Minh
     restart: unless-stopped
     stop_grace_period: 15s
-    mem_limit: 240m
+    mem_limit: 260m
     cpus: 0.30
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=4)"]

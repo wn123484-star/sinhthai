@@ -67,7 +67,15 @@
       const dna = data.dna || {};
       const sp = data.species || {};
       const roleVi = global.GodEyeApi.ROLE_VI[sp.diet_role] || "Ăn cỏ";
-      const brainChips = (dna.brain || []).map((op) => `<span class="op-chip">${escHtml(op)}</span>`).join("");
+      const brainOps = dna.brain || [];
+      const brainChips = brainOps.map((op) => {
+        const cls = String(op).startsWith("IF_") ? "op-chip" : ((op === "SHARE_KIN" || op === "TEND_FLORA") ? "op-chip" : "op-chip");
+        const st = String(op).startsWith("IF_") ? "border-color:#38bdf8;color:#38bdf8" : ((op === "SHARE_KIN" || op === "TEND_FLORA") ? "border-color:#10b981;color:#10b981" : (op === "FLEE_PREDATOR" || op === "SEEK_FOOD" || op === "HUNT_PREY" || op === "REST" ? "border-color:#fbbf24;color:#fbbf24" : ""));
+        return `<span class="${cls}" style="${st}">${escHtml(op)}</span>`;
+      }).join("");
+      const gatesN = new Set(brainOps.filter((op) => String(op).startsWith("IF_"))).size;
+      const smartN = new Set(brainOps.filter((op) => ["SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST"].includes(op))).size;
+      const iqEst = Math.min(100, (dna.vision ?? 0) * 8 + Math.min(24, gatesN * 8) + Math.min(28, smartN * 7) + (brainOps.includes("SHARE_KIN") ? 6 : 0) + (brainOps.includes("TEND_FLORA") ? 6 : 0));
       const digestChips = (dna.digest || []).map((d) => `<span class="op-chip">${escHtml(d)}</span>`).join("");
       const traitEntries = Object.entries(dna.traits || {}).filter(([, v]) => Number(v) > 0);
       const traitChips = traitEntries.length
@@ -101,7 +109,7 @@
           <div class="kv-grid">
             <div class="kv-item"><span>Năng lượng</span><strong>${e.energy} / 2000</strong></div>
             <div class="kv-item"><span>Chi phí BMR / Tick</span><strong>${e.bmr}</strong></div>
-            <div class="kv-item"><span>Thị giác (Vision)</span><strong>${dna.vision ?? 0}</strong></div>
+            <div class="kv-item"><span>Thị giác (Vision)</span><strong>${dna.vision ?? 0} • 🧠 IQ ~${iqEst}</strong></div>
             <div class="kv-item"><span>Hành động (Max AP)</span><strong>${dna.max_ap ?? 1}</strong></div>
             <div class="kv-item"><span>Hiệu suất tiêu hóa</span><strong>${dna.efficiency_pct ?? 50}%</strong></div>
             <div class="kv-item"><span>Phòng thủ Độc tố</span><strong>${toxText}</strong></div>

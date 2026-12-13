@@ -17,63 +17,63 @@ from environment.climate import ClimateModifiers
 
 
 STARTER_GENOMES: list[dict[str, Any]] = [
-    # 1. Herbivore-Dig pioneer (grazes .food, opens deep L2-L5 tunnels)
+    # 1. Herbivore-Dig pioneer (grazes .food, opens deep L2-L5 tunnels, learns smart foraging)
     {
-        "vision": 1,
+        "vision": 2,
         "max_ap": 2,
         "digest": [".food"],
         "efficiency_pct": 72,
-        "brain": ["EAT", "EAT", "DIG", "MOVE_DOWN", "EAT", "REPRODUCE"],
+        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "DIG", "IF_READY", "REPRODUCE"],
         "toxic_hash": "",
         "traits": {"keen_sense": 1},
     },
-    # 2. Armored Digging Herbivore (armor=1 softens grazing & opens deep tunnels while remaining huntable by ferocity=2)
+    # 2. Armored Grazing Colonist (defends & flees danger, scales into large L1-L5 colonies)
     {
-        "vision": 1,
-        "max_ap": 2,
-        "digest": [".food"],
-        "efficiency_pct": 72,
-        "brain": ["EAT", "EAT", "DIG", "RANDOM_WALK", "REPRODUCE"],
-        "toxic_hash": "",
-        "traits": {"armor": 1},
-    },
-    # 3. Toxic Pheromone Herbivore (toxic_hash genuinely deters antitoxin<2 predators until co-evolution)
-    {
-        "vision": 1,
+        "vision": 2,
         "max_ap": 2,
         "digest": [".food"],
         "efficiency_pct": 74,
-        "brain": ["EAT", "EMIT_PHEROMONE", "EAT", "FOLLOW_PHEROMONE", "EAT", "REPRODUCE"],
-        "toxic_hash": "TOX_A101",
-        "traits": {"cold_resist": 1},
+        "brain": ["IF_DANGER", "FLEE_PREDATOR", "EAT", "SEEK_FOOD", "IF_READY", "REPRODUCE"],
+        "toxic_hash": "",
+        "traits": {"armor": 1},
     },
-    # 4. Pure Carrion Scavenger (strictly digests .dung, foul carrion toxin deters premature predation, recycles .food_fert!)
+    # 3. Symbiotic Farmer Herbivore (tends .flor/.myco, shares energy with kin, pheromone trails)
     {
-        "vision": 1,
+        "vision": 2,
+        "max_ap": 2,
+        "digest": [".food"],
+        "efficiency_pct": 74,
+        "brain": ["EAT", "TEND_FLORA", "EMIT_PHEROMONE", "IF_READY", "SHARE_KIN", "REPRODUCE"],
+        "toxic_hash": "TOX_A101",
+        "traits": {"cold_resist": 1, "photosym": 1},
+    },
+    # 4. Pure Carrion Scavenger (strictly digests .dung, seeks carrion across tunnels & conserves AP)
+    {
+        "vision": 2,
         "max_ap": 2,
         "digest": [".dung"],
         "efficiency_pct": 76,
-        "brain": ["EAT", "EAT", "RANDOM_WALK", "EAT", "REPRODUCE"],
+        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "IF_READY", "REPRODUCE", "REST"],
         "toxic_hash": "TOX_DUNG",
         "traits": {"chemosynthesis": 2, "armor": 1, "cold_resist": 1},
     },
-    # 5. Armored Substrate Purifier (digests full biome mineral suite incl. .toxn + digs deep L2-L5 tunnels)
+    # 5. Deep-Tunnel Mineral Purifier (digests biome substrates incl. .toxn + burrows into L3-L5)
     {
-        "vision": 1,
+        "vision": 2,
         "max_ap": 2,
         "digest": [".dfhd", ".alga", ".crys", ".bone", ".spor", ".nect", ".toxn"],
         "efficiency_pct": 76,
-        "brain": ["EAT", "EAT", "DIG", "RANDOM_WALK", "REPRODUCE"],
+        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "DIG", "IF_READY", "REPRODUCE"],
         "toxic_hash": "",
-        "traits": {"chemosynthesis": 2, "armor": 2, "cold_resist": 1},
+        "traits": {"chemosynthesis": 2, "armor": 2, "cold_resist": 1, "burrow": 1},
     },
-    # 6. Balanced Hunter Predator (ferocity=2, antitoxin=1, cold_resist=1 -> endures winter & partial toxin until co-evolving!)
+    # 6. Smart Pack Stalker Predator (tracks prey across caves with vision, rests when fed)
     {
         "vision": 2,
         "max_ap": 2,
         "digest": [".cell"],
         "efficiency_pct": 76,
-        "brain": ["EAT", "RANDOM_WALK", "FOLLOW_PHEROMONE", "EAT", "REPRODUCE"],
+        "brain": ["EAT", "IF_NO_FOOD", "HUNT_PREY", "IF_READY", "REPRODUCE", "REST"],
         "toxic_hash": "",
         "traits": {"ferocity": 2, "antitoxin": 1, "cold_resist": 1, "keen_sense": 1},
     },
@@ -239,24 +239,22 @@ class Spawner:
         food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
         avg_e = (sum(c.energy for c in live_cells) // max(1, n_cells)) if n_cells else base_e
 
-        target_food = max(195, min(280, n_herb * 3 + 75))
-        if food_now >= target_food or len(cache.entities) >= self.settings.ice_age_trigger_files - 1000:
+        # Mega-Biosphere Dynamic Carrying Capacity: scales smoothly to 200-550+ cells, gated only by true Ice Age cap
+        soft_file_guard = int(self.settings.ice_age_trigger_files * 0.78)
+        target_food = max(180, min(580, n_herb * 2 + 120))
+        if food_now >= target_food or len(cache.entities) >= soft_file_guard:
             return 0, base_e
 
         hunger_boost = 0
         energy_bonus = 0
-        if n_herb < 20 or food_now < max(75, n_herb * 2) or (n_cells > 0 and avg_e < 115):
+        if n_herb < 25 or food_now < max(95, n_herb * 2) or (n_cells > 0 and avg_e < 115):
             hunger_boost = 1
             energy_bonus = 20
-        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(90, n_herb * 2):
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(110, n_herb * 2):
             hunger_boost = 1
             energy_bonus = 15
-        if n_herb >= 68 and food_now >= 155:
-            return 0, base_e
-        if n_herb >= 48 and food_now >= 115:
-            return 1, max(125, base_e - 10)
-        cap_pkt = 3
-        return min(cap_pkt, base_count + hunger_boost), min(170, base_e + energy_bonus)
+        cap_pkt = 3 if len(cache.entities) < int(soft_file_guard * 0.65) else 2
+        return min(cap_pkt, base_count + hunger_boost), min(175, base_e + energy_bonus)
 
     def _reachable_active_folders(self, cache: WorldMemoryCache) -> tuple[list[FolderRecord], list[FolderRecord]]:
         """Return (occupied_caves, reachable_frontier_caves) so resources never strand in dead zones. # [ALIFE-V3-SPAWN]"""
@@ -310,7 +308,7 @@ class Spawner:
                     if eid in cache.entities and ".food" in cache.entities[eid].get_dna().get("digest", [])
                 )
                 food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
-                cave_quota = 3 if n_herb >= 42 else (6 if food_now < max(75, n_herb * 2) else 5)
+                cave_quota = min(10, max(5, len(pool) // 3))
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
                     sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
@@ -326,21 +324,21 @@ class Spawner:
             rich_inert_now = sum(1 for eid in cache.inert_ids if eid in cache.entities and cache.entities[eid].trapped_energy > 0)
             dung_now = sum(1 for e in cache.entities.values() if e.ext == "dung" and e.energy > 0)
             sub_pool = occupied if occupied else frontier
-            if rich_inert_now < 120:
+            if rich_inert_now < 340:
                 w_caves = [
                     f for f in sub_pool
                     if any(
                         eid in cache.entities and cache.entities[eid].ext == "cell"
-                        and any(d.lstrip(".") not in {"food", "cell", "dung", "pher", "virx"} for d in cache.entities[eid].get_dna().get("digest", []))
+                        and any(d.lstrip(".") not in {"food", "cell", "dung", "pher", "virx", "flor", "seed", "myco", "vent"} for d in cache.entities[eid].get_dna().get("digest", []))
                         for eid in cache.folder_entities.get(f.folder_id, ())
                     )
                 ]
-                picks = ([self.rng.choice(w_caves)] if w_caves else []) + self.rng.sample(sub_pool, min(1, len(sub_pool)))
+                picks = self.rng.sample(w_caves, min(2, len(w_caves))) + self.rng.sample(sub_pool, min(2, len(sub_pool)))
                 for sub_folder in picks:
-                    if sub_folder.file_count < 400:
+                    if sub_folder.file_count < 420:
                         sub_ext = BIOME_SUBSTRATE_EXT.get(sub_folder.biome, "dfhd")
-                        self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=125, subtype="BIOME")
-            if dung_now < 80:
+                        self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=135, subtype="BIOME")
+            if dung_now < 200:
                 s_caves = [
                     f for f in sub_pool
                     if any(
@@ -349,10 +347,10 @@ class Spawner:
                         for eid in cache.folder_entities.get(f.folder_id, ())
                     )
                 ]
-                picks_d = ([self.rng.choice(s_caves)] if s_caves else []) + self.rng.sample(sub_pool, min(1, len(sub_pool)))
+                picks_d = self.rng.sample(s_caves, min(2, len(s_caves))) + self.rng.sample(sub_pool, min(1, len(sub_pool)))
                 for sub_folder in picks_d:
-                    if sub_folder.file_count < 400:
-                        self._spawn_single_matter(cache, sub_folder, "dung", 125, tick, is_init=False, subtype="CARR")
+                    if sub_folder.file_count < 420:
+                        self._spawn_single_matter(cache, sub_folder, "dung", 130, tick, is_init=False, subtype="CARR")
 
         if tick >= 80 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
             if total_files + food_added < self.settings.max_files:

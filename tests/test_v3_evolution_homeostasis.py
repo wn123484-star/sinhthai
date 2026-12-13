@@ -279,6 +279,40 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         app.state.queries.close()
         eng.close()
 
+    def test_v40_cognitive_brain_if_gates_share_kin_tend_flora_and_iq(self) -> None:
+        from entities.creature import compute_cognitive_iq
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws6",
+            backup_override=self.tmp / "bk6",
+        )
+        eng = SimulationEngine(settings, seed=2026)
+        _attach_phase2_plugins(eng)
+
+        dumb_dna = {"vision": 0, "max_ap": 2, "digest": [".food"], "efficiency_pct": 60, "brain": ["EAT", "RANDOM_WALK"]}
+        smart_dna = {
+            "vision": 3, "max_ap": 3, "digest": [".food"], "efficiency_pct": 70,
+            "brain": ["IF_DANGER", "FLEE_PREDATOR", "IF_NO_FOOD", "SEEK_FOOD", "TEND_FLORA", "IF_READY", "SHARE_KIN", "REPRODUCE", "REST"],
+        }
+        self.assertGreater(compute_cognitive_iq(smart_dna), compute_cognitive_iq(dumb_dna) + 55)
+
+        # Spawn 2 smart kin + 1 local .flor and verify SHARE_KIN + TEND_FLORA conserve energy (delta == 0)
+        folder = next(iter(eng.cache.folders.values()))
+        c1, raw1 = create_cell_record(eng.cache, folder, dna=smart_dna, energy=360, tick=eng.tick, physics=settings.physics, rng=eng.rng, queue_index=901)
+        c2, raw2 = create_cell_record(eng.cache, folder, dna=smart_dna, energy=40, tick=eng.tick, physics=settings.physics, rng=eng.rng, queue_index=902)
+        eng.warden.write_file(folder.rel_path, c1.filename, raw1, enforce_capacity=False)
+        eng.warden.write_file(folder.rel_path, c2.filename, raw2, enforce_capacity=False)
+        eng.cache.upsert_entity(c1)
+        eng.cache.upsert_entity(c2)
+        eng.ledger.record_spawn(c1.energy + c2.energy)
+
+        eng.run_ticks(30)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.db.compact_history(eng.tick)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.close()
+
 
 if __name__ == "__main__":
     unittest.main()

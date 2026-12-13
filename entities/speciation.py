@@ -9,7 +9,7 @@ from core.config import Settings
 from core.engine import SimulationEngine
 from core.state_db import EntityRecord
 from core.validator import fast_loads
-from entities.creature import classify_diet_role, derive_evo_tag, normalize_traits
+from entities.creature import classify_diet_role, compute_cognitive_iq, derive_evo_tag, normalize_traits
 from visualizer.morphology import render_morphology_svg
 
 
@@ -33,6 +33,7 @@ def compute_species_fitness(rec: dict[str, Any], dna: dict[str, Any], current_ti
     score += min(240, streak * 18)
     score += min(220, peak_pop * 7)
     score += len(traits) * 35 + sum(traits.values()) * 14
+    score += compute_cognitive_iq(dna) * 2
     score += eff_pct // 2
     if "DIG" in brain:
         score += 34
@@ -172,7 +173,23 @@ class SpeciationTracker:
                 engine.cache.dirty_species.add(sh)
                 if rec.get("is_confirmed") and sh not in self._archived_fossils:
                     self._archive_fossil(engine, rec, tick, cause="Ice Age" if engine.guardian.ice_age_active else "Natural Extinction")
+
+        if tick > 0 and tick % 500 == 0 and len(engine.cache.species) > 800:
+            self._prune_ram_species(engine.cache, tick)
         return confirmed_alive
+
+    def _prune_ram_species(self, cache: Any, tick: int) -> None:
+        """Evict dead old micro-strains from in-RAM species cache to keep 24/7 memory flat. # [ALIFE-V4-247]"""
+        cutoff = max(0, int(tick) - 4000)
+        drop = [
+            sh for sh, rec in cache.species.items()
+            if int(rec.get("population", 0)) <= 0 and int(rec.get("last_seen_tick", 0)) < cutoff
+        ]
+        for sh in drop:
+            cache.species.pop(sh, None)
+            self._min_gen_seen.pop(sh, None)
+            self._max_gen_seen.pop(sh, None)
+            self._archived_fossils.discard(sh)
 
     def _archive_fossil(self, engine: SimulationEngine, rec: dict[str, Any], tick: int, *, cause: str) -> None:
         self._archived_fossils.add(rec["species_hash"])

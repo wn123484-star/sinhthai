@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +47,7 @@ class OSGuardian:
         self.disk_warning = False
         self._last_cpu_times: tuple[int, int, int] | None = None
         self._last_cpu_pct: float = 0.0
+        self._last_cpu_ts: float = 0.0
 
     def evaluate_population(self, total_files: int) -> tuple[bool, bool]:
         """Apply Ice Age hysteresis (trigger >= 19k, recover < 15k) and 20k hard cap. # [ALIFE-T007]"""
@@ -95,7 +97,11 @@ class OSGuardian:
         return round(free_pct, 2), free_mb, warn, hibernate
 
     def sample_cpu_pct(self) -> float:
-        """Read system CPU % via psutil or Windows GetSystemTimes fallback. # [ALIFE-T007]"""
+        """Read system CPU % via psutil or Windows GetSystemTimes fallback (cached 0.5s). # [ALIFE-T007]"""
+        now = time.perf_counter()
+        if self._last_cpu_ts > 0.0 and (now - self._last_cpu_ts) < 0.5:
+            return self._last_cpu_pct
+        self._last_cpu_ts = now
         if HAVE_PSUTIL and psutil is not None:
             self._last_cpu_pct = float(psutil.cpu_percent(interval=None))
             return self._last_cpu_pct

@@ -108,6 +108,8 @@
           <div class="mini-stat"><span>Thế hệ Max</span><strong>Gen ${dc.max_generation ?? 0}</strong></div>
           <div class="mini-stat"><span>Hang đào (L2–L5)</span><strong>${dc.dug_tunnels ?? 0} hang</strong></div>
           <div class="mini-stat"><span>Tỷ lệ có gen DIG</span><strong>${d.dna_complexity?.dig_gene_pct ?? 0}%</strong></div>
+          <div class="mini-stat"><span>🧠 IQ Tiến Hóa (TB / Max)</span><strong>${d.dna_complexity?.avg_iq ?? 0} / ${d.dna_complexity?.max_iq ?? 0}</strong></div>
+          <div class="mini-stat"><span>Tư duy IF_* / Cộng tác</span><strong>${d.dna_complexity?.conditional_brain_pct ?? 0}% • ${d.dna_complexity?.cooperative_pct ?? 0}%</strong></div>
         `;
       }
 

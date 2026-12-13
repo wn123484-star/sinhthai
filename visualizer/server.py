@@ -63,7 +63,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "3.3.0-alife",
+            "version": "4.0.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }

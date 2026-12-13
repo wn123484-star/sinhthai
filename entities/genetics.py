@@ -135,23 +135,41 @@ def mutate_dna(
     traits = normalize_traits(dna.get("traits"))
     shed_waste_ext: str | None = None
 
-    if rng.random() < (p * (1.4 if cat == "ALGA" else 1.0)):
-        out["vision"] = max(0, min(3, out["vision"] + rng.choice((-1, 1))))
+    if rng.random() < (p * (1.5 if cat in ("ALGA", "MYCO") else 1.15)):
+        delta_v = 1 if (out["vision"] < 2 and rng.random() < 0.65) else rng.choice((-1, 1))
+        out["vision"] = max(0, min(3, out["vision"] + delta_v))
     if rng.random() < (p * (1.3 if cat == "ALGA" else 1.0)):
         out["max_ap"] = max(1, min(5, out["max_ap"] + rng.choice((-1, 1))))
-    if rng.random() < (p * (1.4 if cat in ("NECT", "BIOF") else 1.0)):
+    if rng.random() < (p * (1.4 if cat in ("NECT", "BIOF", "MINR") else 1.0)):
         out["efficiency_pct"] = max(10, min(80, out["efficiency_pct"] + rng.choice((-5, 5))))
 
-    if rng.random() < p:
+    if rng.random() < (p * 1.45):
         brain = out["brain"]
         roll = rng.random()
-        if roll < 0.34 and len(brain) >= 2:
+        motifs = (
+            ("IF_NO_FOOD", "SEEK_FOOD"),
+            ("IF_DANGER", "FLEE_PREDATOR"),
+            ("IF_READY", "REPRODUCE"),
+            ("IF_HUNGRY", "EAT"),
+            ("IF_HUNGRY", "SEEK_FOOD"),
+            ("IF_CROWDED", "DIG"),
+            ("IF_READY", "SHARE_KIN"),
+            ("TEND_FLORA", "EAT"),
+            ("EAT", "REST"),
+            ("IF_NO_FOOD", "HUNT_PREY"),
+        )
+        if roll < 0.24 and len(brain) >= 2:
             i, j = rng.sample(range(len(brain)), 2)
             brain[i], brain[j] = brain[j], brain[i]
-        elif roll < 0.68 and len(brain) < 10:
-            op = "DIG" if (cat == "CRYS" and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
+        elif roll < 0.60 and len(brain) <= 16:
+            # Transposition of functional sensory-action motif (natural neural complexity growth!)
+            pair = rng.choice(motifs)
+            pos = rng.randint(0, len(brain))
+            brain[pos:pos] = list(pair)
+        elif roll < 0.80 and len(brain) < 18:
+            op = "DIG" if (cat in ("CRYS", "MINR") and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
             brain.insert(rng.randint(0, len(brain)), op)
-        elif len(brain) > 1:
+        elif len(brain) > 2:
             brain.pop(rng.randrange(len(brain)))
         else:
             brain[0] = rng.choice(VALID_BRAIN_OPS)
@@ -236,8 +254,8 @@ def handle_reproduction(
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
             and ".cell" in engine.cache.entities[eid].get_dna().get("digest", [])
         )
-        if preds_here >= 3:
-            return True  # Territorial density cap forces predators to disperse before dividing
+        if preds_here >= 8:
+            return True  # Territorial density cap scales for large colonies while encouraging dispersal
     if child_energy < phys.reproduce_survival_ticks * child_bmr:
         return True  # Failed activation energy: AP was spent, no child created
 
@@ -273,7 +291,7 @@ def handle_reproduction(
     engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))
 
-    if shed_ext and len(engine.cache.inert_ids) < 90 and len(engine.cache.entities) < 1200 and engine.rng.random() < 0.45:
+    if shed_ext and len(engine.cache.inert_ids) < 360 and len(engine.cache.entities) < 6000 and engine.rng.random() < 0.45:
         _try_shed_inert_waste(engine, folder, mother, shed_ext, io_ops)
     return True
 

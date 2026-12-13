@@ -12,17 +12,17 @@ from entities.creature import classify_guild, create_cell_record
 
 
 FLORA_SEASON_GAIN = {
-    "SPRING": 15,
-    "SUMMER": 13,
-    "WINTER": 9,
-    "DROUGHT": 9,
+    "SPRING": 18,
+    "SUMMER": 16,
+    "WINTER": 11,
+    "DROUGHT": 11,
 }
-FLORA_MAX_ENERGY = 400
-FLORA_FRUIT_THRESHOLD = 205
-FLORA_FRUIT_ENERGY = 135
+FLORA_MAX_ENERGY = 420
+FLORA_FRUIT_THRESHOLD = 190
+FLORA_FRUIT_ENERGY = 140
 MAX_FLORA_PER_CAVE = 2
-MAX_WORLD_FLORA = 26
-MAX_WORLD_SEEDS = 22
+MAX_WORLD_FLORA = 44
+MAX_WORLD_SEEDS = 36
 
 
 def seed_initial_flora(engine: Any, tick: int = 0) -> int:
@@ -121,28 +121,28 @@ def _step_flora_growth_and_fruiting(engine: Any, floras: list[EntityRecord], sea
             engine.warden.delete_file(rot.rel_path, rot.filename)
             absorbed_dung += 1
 
-        # Solar / geothermal photosynthesis (pure integer record_spawn)
-        bonus = 4 if (has_decomposer or len(local_dungs) >= 1) else 0
-        space = max(0, FLORA_MAX_ENERGY - flor.energy)
-        if space > 0:
-            gained = min(space, gain_base + bonus)
-            flor.energy += gained
-            flor.updated_tick = engine.tick
-            engine.ledger.record_spawn(gained)
-            cache.mark_entity_dirty(flor.entity_id)
+        # Solar / geothermal photosynthesis on 3-tick pulse (3x gain, pure integer delta == 0, -67% SQLite writes!)
+        if engine.tick % 3 == 0:
+            bonus = 4 if (has_decomposer or len(local_dungs) >= 1) else 0
+            space = max(0, FLORA_MAX_ENERGY - flor.energy)
+            if space > 0:
+                gained = min(space, (gain_base + bonus) * 3)
+                flor.energy += gained
+                flor.updated_tick = engine.tick
+                engine.ledger.record_spawn(gained)
+                cache.mark_entity_dirty(flor.entity_id)
 
         # Bud ripe .food_<SUBTYPE> or shed organic biome leaf-litter substrate (22%) for purifiers (delta == 0!)
-        # During .food dips (< 75), mature .flor releases reserves earlier (175 E vs 205 E) for lush food flow.
-        fruit_threshold = 175 if food_total < 75 else FLORA_FRUIT_THRESHOLD
+        fruit_threshold = 175 if food_total < 140 else FLORA_FRUIT_THRESHOLD
         if (
             flor.energy >= fruit_threshold
-            and local_foods < 14
-            and food_total < 340
+            and local_foods < 18
+            and food_total < 560
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
             from core.validator import BIOME_SUBSTRATE_EXT
-            drop_litter = engine.rng.random() < 0.22 and len(cache.inert_ids) < 120
+            drop_litter = engine.rng.random() < 0.22 and len(cache.inert_ids) < 260
             pkt_e = FLORA_FRUIT_ENERGY
             flor.energy -= pkt_e
             flor.updated_tick = engine.tick
@@ -186,11 +186,11 @@ def _colonize_new_flora(engine: Any, floras: list[EntityRecord]) -> int:
     for folder in list(engine.cache.folders.values()):
         if len(floras) + added >= MAX_WORLD_FLORA:
             break
-        target_p = MAX_FLORA_PER_CAVE if folder.level == 1 else 1
+        target_p = MAX_FLORA_PER_CAVE if folder.level <= 2 else 1
         if flora_per_folder.get(folder.folder_id, 0) >= target_p or folder.file_count >= engine.settings.folder_capacity - 20:
             continue
         has_live = any(eid in engine.cache.live_cell_ids for eid in engine.cache.folder_entities.get(folder.folder_id, ()))
-        if not has_live and folder.level > 1:
+        if not has_live and folder.level > 2:
             continue
         sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
         rec, raw = make_matter_record(
@@ -234,7 +234,7 @@ def _step_seed_bank(
                 continue
             g = classify_guild(cell.get_dna())
             min_e = 210 if g == "herbivore" else 145
-            if cell.energy < min_e or guild_seeds.get(g, 0) >= 5:
+            if cell.energy < min_e or guild_seeds.get(g, 0) >= 12:
                 continue
             folder = cache.folders.get(cell.folder_id)
             if folder is None or folder.file_count >= engine.settings.folder_capacity - 20:
@@ -337,7 +337,7 @@ def step_biosphere(engine: Any, tick: int) -> dict[str, int]:
         return {"fruited": 0, "absorbed_dung": 0, "colonized": 0, "encysted": 0, "germinated": 0}
     guild_cells, guild_seeds, floras, seeds = _count_guild_cells_and_seeds(engine.cache)
     fruited, absorbed_dung = _step_flora_growth_and_fruiting(engine, floras, engine.climate.current_season)
-    colonized = _colonize_new_flora(engine, floras) if (tick % 35 == 0) else 0
+    colonized = _colonize_new_flora(engine, floras) if (tick % 20 == 0) else 0
     encysted, germinated = _step_seed_bank(engine, guild_cells, guild_seeds, seeds)
     return {
         "fruited": fruited,

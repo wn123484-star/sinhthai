@@ -432,6 +432,34 @@ class StateDB:
             raise
         return len(stale_fids), len(stale_eids)
 
+    def compact_history(self, current_tick: int) -> None:
+        """Enforce 24/7 rolling retention on history tables + WAL checkpoint so RAM/disk never bloat. # [ALIFE-V4-247]"""
+        cur = self.conn.cursor()
+        try:
+            cur.execute("BEGIN IMMEDIATE;")
+            cur.execute("DELETE FROM metrics_history WHERE tick < ?", (max(0, int(current_tick) - 12000),))
+            cur.execute(
+                "DELETE FROM event_timeline WHERE event_id NOT IN "
+                "(SELECT event_id FROM event_timeline ORDER BY event_id DESC LIMIT 2000)"
+            )
+            cur.execute(
+                "DELETE FROM fossils WHERE fossil_id NOT IN "
+                "(SELECT fossil_id FROM fossils ORDER BY fitness_score DESC, extinct_tick DESC LIMIT 900)"
+            )
+            cur.execute(
+                "DELETE FROM elite_hall WHERE species_hash NOT IN "
+                "(SELECT species_hash FROM elite_hall ORDER BY fitness_score DESC LIMIT 350)"
+            )
+            cur.execute(
+                "DELETE FROM species_registry WHERE population = 0 AND last_seen_tick < ? "
+                "AND species_hash NOT IN (SELECT species_hash FROM elite_hall)",
+                (max(0, int(current_tick) - 8000),),
+            )
+            self.conn.commit()
+            self.conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+        except Exception:
+            self.conn.rollback()
+
     def _configure_pragmas(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL;")
         self.conn.execute("PRAGMA synchronous=NORMAL;")

@@ -9,10 +9,10 @@ from core.warden import CapacityDeniedError
 from entities.base_matter import make_matter_record
 
 
-MAX_WORLD_MYCO = 12
-MAX_WORLD_VENTS = 6
-MYCO_MAX_ENERGY = 360
-VENT_MAX_ENERGY = 400
+MAX_WORLD_MYCO = 22
+MAX_WORLD_VENTS = 8
+MYCO_MAX_ENERGY = 380
+VENT_MAX_ENERGY = 420
 VENT_BIOMES = frozenset({"BIEN", "HANG", "SAMAC", "TUYET"})
 MYCO_BIOMES = frozenset({"DAM", "HANG", "RUNG"})
 
@@ -102,14 +102,15 @@ def _step_mycelium(
             elif other.ext == "dung" and other.energy > 0:
                 local_dungs.append(other)
 
-        # Saprotrophic soil uptake (pure integer record_spawn)
-        space = max(0, MYCO_MAX_ENERGY - myc.energy)
-        if space > 0:
-            gain = min(space, 8 if folder.level >= 2 else 6)
-            myc.energy += gain
-            myc.updated_tick = engine.tick
-            engine.ledger.record_spawn(gain)
-            cache.mark_entity_dirty(myc.entity_id)
+        # Saprotrophic soil uptake on 3-tick pulse (3x gain, pure integer delta == 0, -67% SQLite writes!)
+        if engine.tick % 3 == 0:
+            space = max(0, MYCO_MAX_ENERGY - myc.energy)
+            if space > 0:
+                gain = min(space, (8 if folder.level >= 2 else 6) * 3)
+                myc.energy += gain
+                myc.updated_tick = engine.tick
+                engine.ledger.record_spawn(gain)
+                cache.mark_entity_dirty(myc.entity_id)
 
         # Absorb excess .dung (>= 8) so deep caves stay clean & productive
         if engine.tick % 10 == 0 and len(local_dungs) >= 8 and myc.energy < MYCO_MAX_ENERGY - 35:
@@ -144,9 +145,9 @@ def _step_mycelium(
 
         # Bud energy-rich .food_MYCO spores inside deep L2-L5 & damp caves (delta == 0!)
         if (
-            myc.energy >= 200
-            and local_foods < 14
-            and food_total < 340
+            myc.energy >= 195
+            and local_foods < 18
+            and food_total < 560
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
@@ -178,28 +179,29 @@ def _step_vents_and_colonize(engine: Any, vents: list[EntityRecord], mycos: list
         folder = cache.folders.get(vent.folder_id)
         if folder is None:
             continue
-        gain_step = 14 if season in ("WINTER", "DROUGHT") else 11
-        space = max(0, VENT_MAX_ENERGY - vent.energy)
-        if space > 0:
-            g = min(space, gain_step)
-            vent.energy += g
-            vent.updated_tick = engine.tick
-            engine.ledger.record_spawn(g)
-            cache.mark_entity_dirty(vent.entity_id)
+        if engine.tick % 3 == 0:
+            gain_step = (14 if season in ("WINTER", "DROUGHT") else 11) * 3
+            space = max(0, VENT_MAX_ENERGY - vent.energy)
+            if space > 0:
+                g = min(space, gain_step)
+                vent.energy += g
+                vent.updated_tick = engine.tick
+                engine.ledger.record_spawn(g)
+                cache.mark_entity_dirty(vent.entity_id)
 
         local_foods = sum(
             1 for eid in cache.folder_entities.get(folder.folder_id, ())
             if eid in cache.entities and cache.entities[eid].ext == "food" and not cache.entities[eid].is_dead
         )
         if (
-            vent.energy >= 210
-            and local_foods < 14
-            and food_total < 340
+            vent.energy >= 200
+            and local_foods < 18
+            and food_total < 560
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
-            pkt_e = 135
-            drop_crys = engine.rng.random() < 0.30 and len(cache.inert_ids) < 120
+            pkt_e = 140
+            drop_crys = engine.rng.random() < 0.30 and len(cache.inert_ids) < 260
             vent.energy -= pkt_e
             cache.mark_entity_dirty(vent.entity_id)
             if drop_crys:
@@ -226,16 +228,25 @@ def _step_vents_and_colonize(engine: Any, vents: list[EntityRecord], mycos: list
                 vent.energy += pkt_e
 
     colonized = 0
-    if engine.tick % 45 == 0 and len(mycos) < MAX_WORLD_MYCO and len(cache.entities) < engine.settings.max_files - 20:
+    if engine.tick % 25 == 0 and len(mycos) < MAX_WORLD_MYCO and len(cache.entities) < engine.settings.max_files - 20:
         has_myco = {m.folder_id for m in mycos}
         for folder in list(cache.folders.values()):
             if len(mycos) + colonized >= MAX_WORLD_MYCO:
                 break
             if folder.level < 2 or folder.folder_id in has_myco or folder.file_count >= engine.settings.folder_capacity - 20:
                 continue
-            if any(eid in cache.live_cell_ids for eid in cache.folder_entities.get(folder.folder_id, ())):
-                if _plant_anchor(engine, folder, "myco", 150, "MYCO", engine.tick):
+            if any(eid in cache.live_cell_ids for eid in cache.folder_entities.get(folder.folder_id, ())) or folder.level >= 3:
+                if _plant_anchor(engine, folder, "myco", 160, "MYCO", engine.tick):
                     colonized += 1
+    if engine.tick % 60 == 0 and len(vents) < MAX_WORLD_VENTS and len(cache.entities) < engine.settings.max_files - 20:
+        has_vent = {v.folder_id for v in vents}
+        for folder in list(cache.folders.values()):
+            if len(vents) >= MAX_WORLD_VENTS:
+                break
+            if folder.level >= 3 and folder.folder_id not in has_vent and folder.file_count < engine.settings.folder_capacity - 20:
+                if _plant_anchor(engine, folder, "vent", 200, "MINR", engine.tick):
+                    vents.append(next(iter(cache.entities.values())))
+                    break
     return emitted, colonized
 
 

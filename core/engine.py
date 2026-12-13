@@ -341,12 +341,72 @@ class SimulationEngine:
             if self.reproduce_hook is not None and self.reproduce_hook(self, intent, io_ops):
                 return
             self._resolve_default_reproduce(src, io_ops)
-        elif intent.op in ("MOVE_UP", "MOVE_DOWN", "MOVE_SIDE", "FOLLOW_PHEROMONE", "RANDOM_WALK"):
+        elif intent.op in ("MOVE_UP", "MOVE_DOWN", "MOVE_SIDE", "FOLLOW_PHEROMONE", "RANDOM_WALK", "SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR"):
             self._resolve_move(intent, src, io_ops)
         elif intent.op == "DIG":
             self._resolve_dig(src)
         elif intent.op == "EMIT_PHEROMONE":
             self._resolve_emit_pheromone(src, dead_ids, io_ops)
+        elif intent.op == "SHARE_KIN":
+            self._resolve_share_kin(intent, src, dead_ids)
+        elif intent.op == "TEND_FLORA":
+            self._resolve_tend_flora(intent, src, io_ops)
+
+    def _resolve_share_kin(self, intent: ActionIntent, src: EntityRecord, dead_ids: set[str]) -> None:
+        """Pure-integer altruistic energy transfer to starving same-species kin (delta == 0). # [ALIFE-V4-IQ]"""
+        if src.energy < 120 or not intent.dst_id or intent.dst_id in dead_ids:
+            return
+        dst = self.cache.entities.get(intent.dst_id)
+        if dst is None or dst.is_dead or dst.ext != "cell" or dst.folder_id != src.folder_id:
+            return
+        if dst.species_hash != src.species_hash or dst.energy >= src.energy - 25:
+            return
+        cap_room = max(0, self.settings.physics.max_cell_energy - dst.energy)
+        gift = min(45, src.energy // 4, cap_room)
+        if gift <= 0:
+            return
+        src.energy -= gift
+        dst.energy += gift
+        src.disk_dirty = True
+        dst.disk_dirty = True
+        self.cache.mark_entity_dirty(src.entity_id)
+        self.cache.mark_entity_dirty(dst.entity_id)
+        self.cache.push_fx({"type": "SHARE_KIN", "tick": self.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
+
+    def _resolve_tend_flora(self, intent: ActionIntent, src: EntityRecord, io_ops: list[IOOperation]) -> None:
+        """Symbiotic cultivation: nourish local .flor/.myco with energy or composted .dung (delta == 0). # [ALIFE-V4-IQ]"""
+        if not intent.dst_id:
+            return
+        plant = self.cache.entities.get(intent.dst_id)
+        if plant is None or plant.is_dead or plant.ext not in ("flor", "myco") or plant.folder_id != src.folder_id:
+            return
+        max_p = 400 if plant.ext == "flor" else 360
+        room = max(0, max_p - plant.energy)
+        if room <= 0:
+            return
+        # Prefer composting local .dung into plant nutrients first (delta == 0)
+        for eid in list(self.cache.folder_entities.get(src.folder_id, ())):
+            rot = self.cache.entities.get(eid)
+            if rot is not None and not rot.is_dead and rot.ext == "dung" and rot.energy > 0:
+                take = min(rot.energy, room)
+                lost = rot.energy - take
+                plant.energy += take
+                if lost > 0:
+                    self.ledger.record_digest_loss(lost)
+                rot.is_dead = 1
+                self.cache.remove_entity(rot.entity_id)
+                io_ops.append(IOOperation(kind="DELETE", folder=rot.rel_path, filename=rot.filename))
+                self.cache.mark_entity_dirty(plant.entity_id)
+                self.cache.push_fx({"type": "TEND_FLORA", "tick": self.tick, "folder_id": src.folder_id, "src_id": src.entity_id})
+                return
+        if src.energy >= 95:
+            gift = min(18, room)
+            src.energy -= gift
+            plant.energy += gift
+            src.disk_dirty = True
+            self.cache.mark_entity_dirty(src.entity_id)
+            self.cache.mark_entity_dirty(plant.entity_id)
+            self.cache.push_fx({"type": "TEND_FLORA", "tick": self.tick, "folder_id": src.folder_id, "src_id": src.entity_id})
 
     def _resolve_eat(
         self,
@@ -648,6 +708,9 @@ class SimulationEngine:
                     best = max(cands, key=lambda f: f.pheromone)
                     if best.pheromone > 0 and best.pheromone >= cur.pheromone:
                         dst_folder = best
+        elif intent.op in ("SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR"):
+            if intent.dst_id and intent.dst_id in self.cache.folders:
+                dst_folder = self.cache.folders[intent.dst_id]
         elif intent.op == "RANDOM_WALK":
             pool = self.biomes.get_children(self.cache, cur.folder_id) + self.biomes.get_siblings(self.cache, cur.folder_id)
             if cur.parent_id and cur.parent_id in self.cache.folders:
@@ -984,6 +1047,8 @@ class SimulationEngine:
             _, _, _, hib = self.guardian.check_disk_space()
             if hib:
                 self.hibernated = True
+            if self.tick >= 2000:
+                self.db.compact_history(self.tick)
 
         if self.tick > 0 and self.tick % m.evaporate_prune_interval == 0:
             self._expire_short_ttl(("food", "dung", "virx"))

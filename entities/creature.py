@@ -21,9 +21,41 @@ VALID_BRAIN_OPS = (
     "REPRODUCE",
     "DIG",
     "RANDOM_WALK",
+    "SEEK_FOOD",
+    "HUNT_PREY",
+    "FLEE_PREDATOR",
+    "SHARE_KIN",
+    "TEND_FLORA",
+    "REST",
+    "IF_HUNGRY",
+    "IF_READY",
+    "IF_DANGER",
+    "IF_NO_FOOD",
+    "IF_CROWDED",
 )
 
-VISION_BMR_COST = {0: 0, 1: 1, 2: 2, 3: 4}
+CONDITIONAL_GATES = frozenset({"IF_HUNGRY", "IF_READY", "IF_DANGER", "IF_NO_FOOD", "IF_CROWDED"})
+SMART_ACTION_OPS = frozenset({"SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST"})
+FUNCTIONAL_MOTIFS = frozenset({
+    ("IF_HUNGRY", "EAT"),
+    ("IF_HUNGRY", "SEEK_FOOD"),
+    ("IF_HUNGRY", "HUNT_PREY"),
+    ("IF_READY", "REPRODUCE"),
+    ("IF_READY", "SHARE_KIN"),
+    ("IF_DANGER", "FLEE_PREDATOR"),
+    ("IF_NO_FOOD", "SEEK_FOOD"),
+    ("IF_NO_FOOD", "HUNT_PREY"),
+    ("IF_NO_FOOD", "MOVE_DOWN"),
+    ("IF_NO_FOOD", "MOVE_UP"),
+    ("IF_NO_FOOD", "DIG"),
+    ("IF_CROWDED", "DIG"),
+    ("IF_CROWDED", "MOVE_DOWN"),
+    ("IF_CROWDED", "MOVE_SIDE"),
+    ("EAT", "REST"),
+    ("REPRODUCE", "REST"),
+})
+
+VISION_BMR_COST = {0: 0, 1: 0, 2: 0, 3: 1}
 TRAIT_LIMITS: dict[str, int] = {
     "armor": 3,
     "ferocity": 3,
@@ -59,6 +91,21 @@ def normalize_digest(raw_digest: list[str]) -> list[str]:
     return cleaned or [".food"]
 
 
+def compute_cognitive_iq(dna: dict[str, Any]) -> int:
+    """Measure evolved cognitive intelligence (0-100) from vision, conditional gates, smart ops & motifs. # [ALIFE-V4-IQ]"""
+    vision = max(0, min(3, int(dna.get("vision", 0))))
+    brain = [str(op) for op in dna.get("brain", [])]
+    gates = {op for op in brain if op in CONDITIONAL_GATES}
+    smart = {op for op in brain if op in SMART_ACTION_OPS}
+    motif_hits = 0
+    for i in range(len(brain) - 1):
+        if (brain[i], brain[i + 1]) in FUNCTIONAL_MOTIFS:
+            motif_hits += 1
+    coop_bonus = (6 if "SHARE_KIN" in smart else 0) + (6 if "TEND_FLORA" in smart else 0)
+    iq = vision * 8 + min(24, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(10, coop_bonus)
+    return max(0, min(100, int(iq)))
+
+
 def derive_evo_tag(dna: dict[str, Any]) -> str:
     """Derive human-readable evolutionary suffix tag (e.g. APEX_ATX, HERB_ARM, PURI_CHM). # [ALIFE-V3-TRAITS]"""
     exts = {d.lstrip(".") for d in dna.get("digest", [".food"])}
@@ -74,6 +121,8 @@ def derive_evo_tag(dna: dict[str, Any]) -> str:
     else:
         base = "HERB"
 
+    if compute_cognitive_iq(dna) >= 65:
+        return f"{base}_IQ"
     if traits.get("antitoxin", 0) >= 2:
         return f"{base}_ATX"
     if traits.get("ferocity", 0) >= 2:
@@ -121,15 +170,15 @@ def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
     digest = list(dna.get("digest", []))
     toxic_cost = 1 if dna.get("toxic_hash") else 0
     traits = normalize_traits(dna.get("traits"))
-    trait_cost = sum(traits.values()) // 3 + (2 if traits.get("armor", 0) >= 3 else 0)
+    trait_cost = sum(traits.values()) // 4 + (1 if traits.get("armor", 0) >= 3 else 0)
 
     logical_len = len(fast_dumps(dna, sort_keys=True))
-    complexity_cost = logical_len // 220
-    brain_cost = len(brain) // 4
+    complexity_cost = logical_len // 340
+    brain_cost = len(brain) // 6
     ap_cost = (max_ap - 1) // 2
-    eff_cost = max(0, (eff_pct - 30) // 25)
+    eff_cost = max(0, (eff_pct - 35) // 30)
     digest_cost = max(0, (len(digest) - 1) // 2)
-    vision_cost = min(3, VISION_BMR_COST.get(vision, 3)) if "cell" in [d.lstrip(".") for d in digest] else VISION_BMR_COST.get(vision, 4)
+    vision_cost = VISION_BMR_COST.get(vision, 2)
 
     total = int(base_bmr) + vision_cost + ap_cost + eff_cost + digest_cost + brain_cost + toxic_cost + trait_cost + complexity_cost
     return max(1, int(total))

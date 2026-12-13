@@ -610,7 +610,7 @@
             ctx.lineWidth = 3;
             ctx.stroke();
           }
-        } else if (fx.type === "MIGRATE") {
+        } else if (fx.type === "MIGRATE" || fx.type === "MYCO_BRIDGE") {
           const s = this.folderPos.get(fx.src_folder);
           const d = this.folderPos.get(fx.dst_folder);
           if (s && d) {
@@ -618,8 +618,17 @@
             const py = s.y + (d.y - s.y) * prog;
             ctx.beginPath();
             ctx.arc(px, py, 4.5, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(52, 211, 153, ${alpha})`;
+            ctx.fillStyle = fx.type === "MYCO_BRIDGE" ? `rgba(167, 139, 250, ${alpha})` : `rgba(52, 211, 153, ${alpha})`;
             ctx.fill();
+          }
+        } else if (fx.type === "SHARE_KIN" || fx.type === "TEND_FLORA") {
+          const f = this.folderPos.get(fx.folder_id);
+          if (f) {
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * (0.35 + prog * 0.45), 0, Math.PI * 2);
+            ctx.strokeStyle = fx.type === "SHARE_KIN" ? `rgba(251, 191, 36, ${alpha * 0.85})` : `rgba(16, 185, 129, ${alpha * 0.85})`;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
           }
         }
       }
