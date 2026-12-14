@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>A-Life GodEye Studio v7.0 — Siêu Tiến Hóa 320 Thuộc Tính &amp; Phả Hệ Toàn Màn Hình</title>
-  <link rel="stylesheet" href="/static/styles.css?v=7.0.0" />
+  <title>A-Life GodEye Studio v8.0 — Hệ Gen 1.024 Allele, Hành Lang Giao Thoa &amp; Phả Hệ Toàn Màn Hình</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8.0.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -13,7 +13,7 @@
       <div class="brand-cluster">
         <div class="brand-orb" aria-hidden="true">🧬</div>
         <div>
-          <h1 class="brand-title">A-Life GodEye <span id="brand-ver" class="ver-pill">v7.0</span></h1>
+          <h1 class="brand-title">A-Life GodEye <span id="brand-ver" class="ver-pill">v8.0</span></h1>
           <div class="ws-line">
             <span id="ws-dot" class="dot offline"></span>
             <span id="ws-status">Đang kết nối...</span>
@@ -30,10 +30,10 @@
           <span class="k">KHÍ HẬU</span>
           <strong id="kpi-season">🌱 Mùa Xuân</strong>
         </div>
-        <div class="kpi-pill" title="Số lượng sinh vật .cell đang sống thực tế trong CSDL (4 bậc dinh dưỡng độc lập: Ăn cỏ + Ăn thịt + Dọn xác + Lọc cơ chất)">
+        <div class="kpi-pill" title="Số lượng sinh vật .cell đang sống thực tế trong CSDL (4 bậc sinh dưỡng độc lập: Ăn thực vật + Ăn thịt + Hoại sinh + Hóa dưỡng khoáng)">
           <span class="k">QUẦN THỂ SỐNG</span>
           <strong id="kpi-cells">0</strong>
-          <small id="kpi-roles" class="sub">0 cỏ • 0 thịt • 0 xác • 0 lọc</small>
+          <small id="kpi-roles" class="sub">0 thực vật • 0 thịt • 0 hoại sinh • 0 khoáng</small>
         </div>
         <div class="kpi-pill" title="Tổng tệp thực thể đang tồn tại / Ngưỡng bảo vệ Kỷ Băng Hà &amp; Trần cứng Sandbox">
           <span class="k">MẬT ĐỘ TỆP</span>
@@ -58,7 +58,7 @@
           <button class="btn-spd" data-speed="20">20x</button>
           <button class="btn-spd" data-speed="50">50x</button>
         </div>
-        <button id="btn-quick-food" class="btn-ctl accent" title="Rải thêm 35 gói thức ăn .food xuống các hang">🌧️ Thả thức ăn</button>
+        <button id="btn-quick-food" class="btn-ctl accent" title="Bổ sung 35 gói dưỡng chất .food xuống các sinh cảnh">🌧️ Bổ sung dưỡng chất</button>
         <button id="btn-theme-toggle" class="btn-icon" title="Chuyển chế độ Giao diện Sáng (Đĩa Petri) / Tối (Vũ Trụ)" aria-label="Đổi chế độ Sáng Tối">
           <svg id="icon-sun" class="theme-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="4"></circle>
@@ -104,12 +104,13 @@
                 <span id="hud-cells" class="pill-hud">Sinh vật: 0 • Loài: 0</span>
                 <span id="hud-fps" class="pill-hud">FPS: --</span>
                 <span id="hud-lod" class="pill-hud">Góc nhìn: Toàn cảnh</span>
-                <span id="hud-caves" class="pill-hud">Hang: 0</span>
+                <span id="hud-caves" class="pill-hud">Sinh cảnh: 0 • Hành lang: 0</span>
               </div>
               <div class="hud-toggles">
-                <label class="chk-pill" title="Lớp phủ mật độ mùi Pheromone (_Pxx)"><input type="checkbox" id="chk-heatmap" checked /> Mùi _Pxx</label>
-                <label class="chk-pill" title="Hiển thị đường hầm nối hang L1–L5"><input type="checkbox" id="chk-tunnels" checked /> Đường hầm</label>
-                <label class="chk-pill" title="Hiển thị nhãn tên hang và sức chứa"><input type="checkbox" id="chk-labels" checked /> Nhãn hang</label>
+                <label class="chk-pill" title="Lớp phủ mật độ tín hiệu Pheromone (_Pxx)"><input type="checkbox" id="chk-heatmap" checked /> Pheromone _Pxx</label>
+                <label class="chk-pill" title="Hiển thị đường hầm sinh học L1–L5"><input type="checkbox" id="chk-tunnels" checked /> Đường hầm</label>
+                <label class="chk-pill" title="Hiển thị Hành Lang Giao Thoa (Ecotone) &amp; Hầm Xuyên Tầng nối chéo"><input type="checkbox" id="chk-corridors" checked /> Hành lang chéo</label>
+                <label class="chk-pill" title="Hiển thị nhãn định danh sinh cảnh và sức chứa"><input type="checkbox" id="chk-labels" checked /> Nhãn sinh cảnh</label>
                 <button id="btn-zoom-in" class="btn-mini" title="Phóng to">+</button>
                 <button id="btn-zoom-out" class="btn-mini" title="Thu nhỏ">−</button>
                 <button id="btn-zoom-reset" class="btn-mini" title="Đặt lại góc nhìn trung tâm">⟲</button>
@@ -121,18 +122,20 @@
             <div class="hud-bottom-left">
               <canvas id="minimap-canvas" width="144" height="108" title="Bản đồ thu nhỏ hang L1–L5 (click để dịch chuyển)"></canvas>
               <div class="legend-card">
-                <span><i class="lg-dot herb"></i> Ăn cỏ</span>
+                <span><i class="lg-dot herb"></i> Ăn thực vật</span>
                 <span><i class="lg-dot pred"></i> Ăn thịt</span>
-                <span><i class="lg-dot scav"></i> Dọn xác</span>
-                <span><i class="lg-dot" style="background:#c084fc"></i> Lọc cơ chất</span>
+                <span><i class="lg-dot scav"></i> Hoại sinh</span>
+                <span><i class="lg-dot" style="background:#c084fc"></i> Hóa dưỡng khoáng</span>
+                <span><i class="lg-dot" style="background:#2dd4bf"></i> Vùng Giao Thoa</span>
+                <span><i class="lg-dot" style="background:#e879f9"></i> Plasmid .plsm</span>
                 <span><i class="lg-dot" style="background:#10b981"></i> Thực vật .flor</span>
                 <span><i class="lg-dot" style="background:#a78bfa"></i> Nấm .myco</span>
                 <span><i class="lg-dot" style="background:#f97316"></i> Địa nhiệt .vent</span>
                 <span><i class="lg-dot" style="background:#fbbf24"></i> Bào tử .seed</span>
-                <span><i class="lg-dot food"></i> Thức ăn .food</span>
+                <span><i class="lg-dot food"></i> Dưỡng chất .food</span>
                 <span><i class="lg-dot dung"></i> Phân rã .dung</span>
-                <span><i class="lg-dot virx"></i> Vi-rút .virx</span>
-                <span><i class="lg-dot inert"></i> Rác trơ</span>
+                <span><i class="lg-dot virx"></i> Thực khuẩn .virx</span>
+                <span><i class="lg-dot inert"></i> Cơ chất khoáng trơ</span>
               </div>
             </div>
           </div>
@@ -211,7 +214,7 @@
                 </aside>
               </div>
               <div id="lineage-dossier" class="dossier-bar">
-                <span class="muted">Nhấp vào bất kỳ nút loài nào trên Cây Phát Sinh để mở Hồ Sơ Chi Tiết (tổ tiên, đột biến, IQ, 320 thuộc tính, chuỗi não Brain &amp; cấy nhanh vào vũ trụ).</span>
+                <span class="muted">Nhấp vào bất kỳ nút loài nào trên Cây Phát Sinh để mở Hồ Sơ Chi Tiết (tổ tiên, đột biến, GCI/IQ, 1.024 allele sinh học, chuỗi não Brain &amp; cấy nhanh vào vũ trụ).</span>
               </div>
               <div id="lineage-species-grid" class="species-chip-grid"></div>
             </div>
@@ -268,38 +271,55 @@
           </div>
 
           <div class="charts-grid">
-            <div class="glass-card"><h3>📈 Dân Số Theo 4 Bậc Dinh Dưỡng</h3><canvas id="chart-trophic" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>📈 Quần Thể Theo 4 Bậc Sinh Dưỡng</h3><canvas id="chart-trophic" class="viz-canvas"></canvas></div>
             <div class="glass-card"><h3>⚡ Tổng Năng Lượng Vũ Trụ (Nhiệt Động Số Nguyên)</h3><canvas id="chart-energy" class="viz-canvas"></canvas></div>
-            <div class="glass-card"><h3>🌈 Đa Dạng Sinh Học Shannon (H') &amp; Số Hang</h3><canvas id="chart-shannon" class="viz-canvas"></canvas></div>
-            <div class="glass-card"><h3>🧬 Độ Phức Tạp DNA &amp; Tỷ Lệ Gen Đào Hang (DIG)</h3><canvas id="chart-dna" class="viz-canvas"></canvas></div>
-            <div class="glass-card"><h3>♻️ Chất Thải, Rác Trơ &amp; Vùng Đất Chết</h3><canvas id="chart-waste" class="viz-canvas"></canvas></div>
-            <div class="glass-card"><h3>🧠 Top 5 Chuỗi Bản Năng Brain Thống Trị</h3><div id="top-brains-list" class="brains-list"></div></div>
-            <div class="glass-card span-2">
+            <div class="glass-card"><h3>🌈 Đa Dạng Sinh Học Shannon (H') &amp; Quy Mô Loài</h3><canvas id="chart-shannon" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>🧬 Phức Hợp Hệ Gen (GCI), Trí Tuệ &amp; Cấu Trúc Di Truyền</h3><canvas id="chart-dna" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>♻️ Chu Trình Phân Rã, Cơ Chất Trơ &amp; Thực Khuẩn Thể</h3><canvas id="chart-waste" class="viz-canvas"></canvas></div>
+            <div class="glass-card"><h3>🧠 Top 5 Chuỗi Bản Năng Hành Vi Thống Trị</h3><div id="top-brains-list" class="brains-list"></div></div>
+            <div class="glass-card span-full">
               <div class="card-head">
                 <div>
-                  <h3>🧬 Bản Đồ 320 Thuộc Tính Tiến Hóa (16 Nhóm Sinh Học Chuyên Sâu)</h3>
-                  <span id="traits-atlas-badge" class="pill-ok">0 / 320 thuộc tính đã bùng phát</span>
+                  <h3>🌐 Mạng Hành Lang Giao Thoa (Ecotone), Chuyển Gen Ngang (HGT) &amp; Hợp Lực Gen (Epistasis)</h3>
+                  <span id="synergy-summary-badge" class="pill-ok">0 / 24 phức hệ hợp lực đang hoạt động</span>
+                </div>
+              </div>
+              <div id="ecotone-hgt-kpis" class="tele-kpis"></div>
+              <div class="kv-grid">
+                <div class="kv-item"><span>✨ Các Phức Hệ Hợp Lực Gen (Epistasis) đang biểu hiện</span><div id="active-synergies-chips" class="chip-row"></div></div>
+                <div class="kv-item"><span>⚗️ Phân Bố Con Đường Chuyển Hóa (Metabolic Pathways)</span><div id="pathways-chips" class="chip-row"></div></div>
+              </div>
+            </div>
+            <div class="glass-card span-full">
+              <div class="card-head">
+                <div>
+                  <h3>🧬 Atlas 1.024 Allele Sinh Học (32 Lĩnh Vực Chuyên Sâu)</h3>
+                  <span id="traits-atlas-badge" class="pill-ok">0 / 1.024 allele đang biểu hiện • 0 đã khám phá</span>
                 </div>
                 <div class="toolbar">
-                  <input id="traits-atlas-search" class="txt-input" placeholder="Tìm thuộc tính (vd: Giáp, Nọc, Ký ức...)" />
+                  <input id="traits-atlas-search" class="txt-input" placeholder="Tìm allele (vd: CRISPR, Giao thoa, Plasmid, Giáp...)" />
+                  <select id="traits-atlas-domain" class="sel-input">
+                    <option value="all">Tất cả 32 lĩnh vực sinh học</option>
+                  </select>
                   <select id="traits-atlas-filter" class="sel-input">
-                    <option value="all">Tất cả 320 thuộc tính</option>
-                    <option value="active">✨ Chỉ thuộc tính đang biểu hiện</option>
-                    <option value="dormant">💤 Chưa bùng phát</option>
+                    <option value="active">✨ Đang biểu hiện trong quần thể</option>
+                    <option value="discovered">🔬 Đã từng tiến hóa (Lịch sử)</option>
+                    <option value="all">📚 Toàn bộ 1.024 allele</option>
+                    <option value="dormant">💤 Chưa từng nảy sinh</option>
                   </select>
                 </div>
               </div>
               <div id="traits-atlas-grid" class="traits-atlas-grid"></div>
             </div>
-            <div class="glass-card span-2">
+            <div class="glass-card span-full">
               <div class="card-head">
-                <h3>🔬 Tự Kiểm Thử Cân Bằng, Đa Dạng .food_&lt;hậu tố&gt; &amp; Cơ Chất Sinh Quyển</h3>
+                <h3>🔬 Tự Kiểm Thử Cân Bằng, Đa Dạng Dưỡng Chất .food_&lt;hậu tố&gt; &amp; Cơ Chất Sinh Quyển</h3>
                 <span id="gov-verdict-pill" class="pill-ok">🔬 Đang Tự Kiểm Thử</span>
               </div>
               <div id="gov-detail-kpis" class="tele-kpis"></div>
               <div class="kv-grid">
-                <div class="kv-item"><span>Phân bổ .food_&lt;hậu tố&gt; &amp; Cơ chất</span><div id="subtypes-chips" class="chip-row"></div></div>
-                <div class="kv-item"><span>Thuộc tính đang biểu hiện nhiều nhất</span><div id="traits-chips" class="chip-row"></div></div>
+                <div class="kv-item"><span>Phân bổ .food_&lt;hậu tố&gt; &amp; Cơ chất sinh học</span><div id="subtypes-chips" class="chip-row"></div></div>
+                <div class="kv-item"><span>Các allele đang biểu hiện phổ biến nhất</span><div id="traits-chips" class="chip-row"></div></div>
               </div>
             </div>
           </div>
@@ -380,6 +400,9 @@
               <div class="btn-grid">
                 <button id="btn-adm-food" class="btn-ctl accent">🌧️ Mưa thức ăn (+60)</button>
                 <button id="btn-adm-cambrian" class="btn-ctl primary">🌋 Bùng Nổ Kỷ Cambri (+16)</button>
+                <button id="btn-adm-ecotone" class="btn-ctl primary">🌐 Mở Vùng Giao Thoa Ecotone</button>
+                <button id="btn-adm-cross-tier" class="btn-ctl primary">🕳️ Mở Hầm Xuyên Tầng</button>
+                <button id="btn-adm-plasmid-wave" class="btn-ctl accent">🧬 Phát Tán Sóng Plasmid (+14)</button>
                 <button id="btn-adm-flora-wave" class="btn-ctl accent">🌿 Sóng Thực Vật .flor (+12)</button>
                 <button id="btn-adm-virus-wave" class="btn-ctl warn">🦠 Xả Dịch .virx (+10)</button>
                 <button id="btn-adm-selftest" class="btn-ctl primary">🔬 Bắt đầu Tự Kiểm Thử</button>
@@ -407,6 +430,8 @@
               </div>
               <div class="toolbar">
                 <label class="chk-pill"><input type="checkbox" id="chk-tune-micro" checked /> Áp lực vi khí hậu</label>
+                <label class="chk-pill"><input type="checkbox" id="chk-tune-corridors" checked /> Hành Lang Giao Thoa</label>
+                <label class="chk-pill"><input type="checkbox" id="chk-tune-hgt" checked /> Chuyển Gen Ngang (HGT)</label>
                 <label class="chk-pill"><input type="checkbox" id="chk-tune-autoreseed" /> Tự tái khởi sinh nếu tuyệt chủng</label>
                 <button id="btn-apply-tuning" class="btn-ctl primary">💾 Lưu &amp; Áp Dụng Môi Trường</button>
               </div>
@@ -444,6 +469,8 @@
                 <select id="sel-event-filter" class="sel-input">
                   <option value="">Tất cả sự kiện</option>
                   <option value="DIG">Đào hang</option>
+                  <option value="CORRIDOR">Hành lang giao thoa</option>
+                  <option value="HGT">Chuyển gen ngang (HGT)</option>
                   <option value="SPECIES">Loài mới</option>
                   <option value="SELF_TEST">Tự kiểm thử cân bằng</option>
                   <option value="ELITE_REVIVAL">Hồi sinh giống ưu tú</option>
@@ -467,16 +494,16 @@
   <!-- Toast thông báo -->
   <div id="toast-box" class="toast-box"></div>
 
-  <!-- Modules v7 (cache-busted) -->
-  <script src="/static/js/theme.js?v=7.0.0"></script>
-  <script src="/static/js/api.js?v=7.0.0"></script>
-  <script src="/static/js/morphology_v2.js?v=7.0.0"></script>
-  <script src="/static/js/canvas_universe.js?v=7.0.0"></script>
-  <script src="/static/js/inspector.js?v=7.0.0"></script>
-  <script src="/static/js/tab_lineage.js?v=7.0.0"></script>
-  <script src="/static/js/tab_analytics.js?v=7.0.0"></script>
-  <script src="/static/js/tab_telemetry.js?v=7.0.0"></script>
-  <script src="/static/js/tab_admin.js?v=7.0.0"></script>
-  <script src="/static/app.js?v=7.0.0"></script>
+  <!-- Modules v8 (cache-busted) -->
+  <script src="/static/js/theme.js?v=8.0.0"></script>
+  <script src="/static/js/api.js?v=8.0.0"></script>
+  <script src="/static/js/morphology_v2.js?v=8.0.0"></script>
+  <script src="/static/js/canvas_universe.js?v=8.0.0"></script>
+  <script src="/static/js/inspector.js?v=8.0.0"></script>
+  <script src="/static/js/tab_lineage.js?v=8.0.0"></script>
+  <script src="/static/js/tab_analytics.js?v=8.0.0"></script>
+  <script src="/static/js/tab_telemetry.js?v=8.0.0"></script>
+  <script src="/static/js/tab_admin.js?v=8.0.0"></script>
+  <script src="/static/app.js?v=8.0.0"></script>
 </body>
 </html>

@@ -17,15 +17,18 @@ from environment.climate import ClimateModifiers
 
 
 STARTER_GENOMES: list[dict[str, Any]] = [
-    # 1. Herbivore-Dig pioneer (grazes .food, opens deep L2-L5 tunnels, learns smart foraging)
+    # 1. Herbivore-Dig-Bridge pioneer (grazes .food, opens deep L2-L5 tunnels & explores Ecotone bridges)
     {
         "vision": 2,
         "max_ap": 2,
         "digest": [".food"],
         "efficiency_pct": 72,
-        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "DIG", "IF_READY", "REPRODUCE"],
+        "brain": ["EAT", "IF_PLASMID", "ABSORB_PLASMID", "IF_NO_FOOD", "SEEK_FOOD", "IF_NO_FOOD", "CROSS_BRIDGE", "DIG", "IF_READY", "REPRODUCE"],
         "toxic_hash": "",
-        "traits": {"keen_sense": 1},
+        "ploidy": 2,
+        "pathway": "PHOTO_MIXOTROPH",
+        "reg_switches": {"ECOTONE": "bmr_save", "LOW_E": "bmr_save"},
+        "traits": {"keen_sense": 1, "ecotone_pioneer": 1, "corridor_homing": 1},
     },
     # 2. Armored Grazing Colonist (defends & flees danger, scales into large L1-L5 colonies)
     {
@@ -33,11 +36,14 @@ STARTER_GENOMES: list[dict[str, Any]] = [
         "max_ap": 2,
         "digest": [".food"],
         "efficiency_pct": 74,
-        "brain": ["IF_DANGER", "FLEE_PREDATOR", "EAT", "SEEK_FOOD", "IF_READY", "REPRODUCE"],
+        "brain": ["IF_DANGER", "FLEE_PREDATOR", "EAT", "SEEK_FOOD", "IF_PLASMID", "ABSORB_PLASMID", "IF_READY", "REPRODUCE"],
         "toxic_hash": "",
-        "traits": {"armor": 1},
+        "ploidy": 2,
+        "pathway": "GLYCOLYSIS",
+        "reg_switches": {"WINTER": "bmr_save"},
+        "traits": {"armor": 1, "plasmid_core": 1, "diploid_vigor": 1},
     },
-    # 3. Symbiotic Farmer Herbivore (tends .flor/.myco, shares energy with kin, pheromone trails)
+    # 3. Symbiotic Farmer Herbivore (tends .flor/.myco, shares energy with kin, HGT network)
     {
         "vision": 2,
         "max_ap": 2,
@@ -45,37 +51,49 @@ STARTER_GENOMES: list[dict[str, Any]] = [
         "efficiency_pct": 74,
         "brain": ["EAT", "TEND_FLORA", "EMIT_PHEROMONE", "IF_READY", "SHARE_KIN", "REPRODUCE"],
         "toxic_hash": "TOX_A101",
-        "traits": {"cold_resist": 1, "photosym": 1},
+        "ploidy": 2,
+        "pathway": "SYMBIO_FLUX",
+        "reg_switches": {"ECOTONE": "bmr_save"},
+        "traits": {"cold_resist": 1, "photosym": 1, "rhizosphere_bond": 1, "plasmid_shedder": 1},
     },
-    # 4. Pure Carrion Scavenger (strictly digests .dung, seeks carrion across tunnels & conserves AP)
+    # 4. Pure Carrion Scavenger (strictly digests .dung, seeks carrion across tunnels & corridors)
     {
         "vision": 2,
         "max_ap": 2,
         "digest": [".dung"],
         "efficiency_pct": 76,
-        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "IF_READY", "REPRODUCE", "REST"],
+        "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "IF_BRIDGE", "CROSS_BRIDGE", "IF_READY", "REPRODUCE", "REST"],
         "toxic_hash": "TOX_DUNG",
-        "traits": {"chemosynthesis": 2, "armor": 1, "cold_resist": 1},
+        "ploidy": 2,
+        "pathway": "FERMENT_SAPRO",
+        "reg_switches": {"DROUGHT": "bmr_save"},
+        "traits": {"chemosynthesis": 2, "armor": 1, "cold_resist": 1, "detox_lyase": 1},
     },
-    # 5. Deep-Tunnel Mineral Purifier (digests biome substrates incl. .toxn + burrows into L3-L5)
+    # 5. Deep-Tunnel Mineral Purifier (digests biome substrates incl. .toxn/.biof + burrows into L3-L5)
     {
         "vision": 2,
         "max_ap": 2,
-        "digest": [".dfhd", ".alga", ".crys", ".bone", ".spor", ".nect", ".toxn"],
+        "digest": [".dfhd", ".alga", ".crys", ".bone", ".spor", ".nect", ".toxn", ".biof"],
         "efficiency_pct": 76,
         "brain": ["EAT", "IF_NO_FOOD", "SEEK_FOOD", "DIG", "IF_READY", "REPRODUCE"],
         "toxic_hash": "",
-        "traits": {"chemosynthesis": 2, "armor": 2, "cold_resist": 1, "burrow": 1},
+        "ploidy": 2,
+        "pathway": "LITHOTROPH",
+        "reg_switches": {"DEEP": "bmr_save"},
+        "traits": {"chemosynthesis": 2, "armor": 2, "cold_resist": 1, "burrow": 1, "diamond_borer": 1},
     },
-    # 6. Smart Pack Stalker Predator (tracks prey across caves with vision, rests when fed)
+    # 6. Smart Pack Stalker Predator (tracks prey across caves & bridges with vision, rests when fed)
     {
         "vision": 2,
         "max_ap": 2,
         "digest": [".cell"],
         "efficiency_pct": 76,
-        "brain": ["EAT", "IF_NO_FOOD", "HUNT_PREY", "IF_READY", "REPRODUCE", "REST"],
+        "brain": ["EAT", "IF_NO_FOOD", "HUNT_PREY", "IF_BRIDGE", "CROSS_BRIDGE", "IF_READY", "REPRODUCE", "REST"],
         "toxic_hash": "",
-        "traits": {"ferocity": 2, "antitoxin": 1, "cold_resist": 1, "keen_sense": 1},
+        "ploidy": 2,
+        "pathway": "CHEMO_OXIDATIVE",
+        "reg_switches": {"LOW_E": "bmr_save"},
+        "traits": {"ferocity": 2, "antitoxin": 1, "cold_resist": 1, "keen_sense": 1, "recurrent_loop": 1},
     },
 ]
 

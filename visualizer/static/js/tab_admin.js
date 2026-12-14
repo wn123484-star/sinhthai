@@ -55,7 +55,10 @@
 
       const cmdMap = [
         ["btn-adm-food", "RAIN_FOOD", { count: 60, energy: 140 }, "Đã rải mưa 60 gói .food giàu năng lượng!"],
-        ["btn-adm-cambrian", "CAMBRIAN_BURST", { waves: 4 }, "Đã kích hoạt Bùng Nổ Kỷ Cambri (+16 sinh vật đa bậc dinh dưỡng, ΔE=0)!"],
+        ["btn-adm-cambrian", "CAMBRIAN_BURST", { waves: 4 }, "Đã kích hoạt Bùng Nổ Kỷ Cambri (+16 sinh vật đa bậc sinh dưỡng, ΔE=0)!"],
+        ["btn-adm-ecotone", "OPEN_ECOTONE_BRIDGE", {}, "Đã mở Vùng Chuyển Tiếp Giao Thoa (Ecotone) nối 2 sinh cảnh độc lập!"],
+        ["btn-adm-cross-tier", "OPEN_CROSS_TIER_TUNNEL", {}, "Đã mở Hành Lang Xuyên Tầng kết nối chéo các lớp độ sâu!"],
+        ["btn-adm-plasmid-wave", "RELEASE_PLASMID_WAVE", { count: 14 }, "Đã phát tán +14 bào tử Plasmid Di Truyền (.plsm) kích hoạt HGT (ΔE=0)!"],
         ["btn-adm-flora-wave", "PLANT_FLORA_WAVE", { count: 12 }, "Đã gieo Sóng Thực Vật (+12 cụm .flor mới, ΔE=0)!"],
         ["btn-adm-virus-wave", "RELEASE_VIRUS_WAVE", { count: 10 }, "Đã thả Làn Sóng Thực Khuẩn Thể (+10 .virx Red Queen)!"],
         ["btn-adm-selftest", "TRIGGER_SELF_TEST", {}, "Đã kích hoạt chu kỳ Tự Kiểm Thử (0 Can Thiệp)!"],
@@ -99,9 +102,11 @@
               climate_cycle_override: Number(document.getElementById("inp-tune-season").value || 180),
               max_caves_override: Number(document.getElementById("inp-tune-caves").value || 128),
               micro_climate_enabled: Boolean(document.getElementById("chk-tune-micro")?.checked),
+              corridors_enabled: Boolean(document.getElementById("chk-tune-corridors")?.checked),
+              hgt_enabled: Boolean(document.getElementById("chk-tune-hgt")?.checked),
               auto_reseed_on_extinction: Boolean(document.getElementById("chk-tune-autoreseed")?.checked),
             });
-            global.GodEyeApi.showToast("Đã lưu bền vững toàn bộ thiết lập môi trường v7!");
+            global.GodEyeApi.showToast("Đã lưu bền vững toàn bộ thiết lập môi trường v8!");
           } catch (err) {
             global.GodEyeApi.showToast(err.message, true);
           }
@@ -194,6 +199,10 @@
       setIfIdle("inp-tune-caves", ctrl.max_caves_override);
       const chkMicro = document.getElementById("chk-tune-micro");
       if (chkMicro && document.activeElement !== chkMicro) chkMicro.checked = ctrl.micro_climate_enabled !== false;
+      const chkCor = document.getElementById("chk-tune-corridors");
+      if (chkCor && document.activeElement !== chkCor) chkCor.checked = ctrl.corridors_enabled !== false;
+      const chkHgt = document.getElementById("chk-tune-hgt");
+      if (chkHgt && document.activeElement !== chkHgt) chkHgt.checked = ctrl.hgt_enabled !== false;
       const chkAuto = document.getElementById("chk-tune-autoreseed");
       if (chkAuto && document.activeElement !== chkAuto) chkAuto.checked = Boolean(ctrl.auto_reseed_on_extinction);
 

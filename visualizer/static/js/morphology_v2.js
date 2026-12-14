@@ -169,7 +169,24 @@
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
-    if (ext === "food") {
+    if (ext === "plsm") {
+      // Rotating luminous double-helix Plasmid (.plsm) spore [ALIFE-V8-HGT]
+      ctx.rotate(timeSec * 2.2 + x * 0.05);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
+      ctx.strokeStyle = "#e879f9";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.65, 0, Math.PI * 1.4);
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.32, 0, Math.PI * 2);
+      ctx.fillStyle = "#f0abfc";
+      ctx.fill();
+    } else if (ext === "food") {
       ctx.rotate(timeSec * 0.8 + x * 0.02);
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();

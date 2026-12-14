@@ -9,6 +9,7 @@
     HANG: "#818cf8",
     DAM: "#84cc16",
     TUYET: "#38bdf8",
+    ECOTONE: "#2dd4bf",
   };
   const GOLDEN_ANGLE = 2.399963229728653;
 
@@ -25,6 +26,7 @@
       this.offsetY = 0;
       this.showHeatmap = true;
       this.showTunnels = true;
+      this.showCorridors = true;
       this.showLabels = true;
       this.gfxQuality = "high"; // low | balanced | high
       this.fxFlags = { trails: true, dig: true, glow: true };
@@ -233,7 +235,11 @@
       this._updateEntityTargets(frame.entities || []);
       this._ingestRecentFx(frame.recent_fx || []);
       const caveEl = document.getElementById("hud-caves");
-      if (caveEl) caveEl.textContent = `Hang: ${(frame.folders || []).length}`;
+      if (caveEl) {
+        const fLen = (frame.folders || []).length;
+        const cLen = (frame.corridors || []).length;
+        caveEl.textContent = `Sinh cảnh: ${fLen} • Hành lang: ${cLen}`;
+      }
     }
 
     _ingestRecentFx(list) {
@@ -399,10 +405,11 @@
         return;
       }
 
-      // 1. Root Hub + Biological Tunnels L1..L5 + Heatmap
+      // 1. Root Hub + Biological Tunnels L1..L5 + Ecotone/Cross-Tier Corridors + Heatmap
       this._drawTunnelsAndHeat(ctx, pal);
+      if (this.showCorridors) this._drawCorridors(ctx, pal, timeSec);
 
-      // 2. Folder Caves + L5 Bedrock Ring + Density Progress
+      // 2. Folder Caves + Ecotone Hex Halo + L5 Bedrock Ring + Density Progress
       this._drawCaves(ctx, pal);
 
       // 3. Interpolate & draw Entities inside Caves
@@ -462,14 +469,82 @@
       }
     }
 
+    _drawCorridors(ctx, pal, timeSec) {
+      const corridors = (this.frameData && this.frameData.corridors) || [];
+      if (!corridors.length) return;
+      for (let i = 0; i < corridors.length; i++) {
+        const cor = corridors[i];
+        const a = this.folderPos.get(cor.src_folder_id);
+        const b = this.folderPos.get(cor.dst_folder_id);
+        if (!a || !b) continue;
+        const mid = cor.ecotone_folder_id ? this.folderPos.get(cor.ecotone_folder_id) : null;
+        const isEco = cor.bridge_type === "CROSS_BIOME";
+        const isBio = cor.bridge_type === "BIO_EXCAVATED";
+        const strokeCol = isEco ? "rgba(45, 212, 191, 0.72)" : (isBio ? "rgba(251, 191, 36, 0.72)" : "rgba(232, 121, 249, 0.65)");
+        const beadCol = isEco ? "#2dd4bf" : (isBio ? "#fbbf24" : "#e879f9");
+
+        const segs = mid ? [[a, mid], [mid, b]] : [[a, b]];
+        for (const [p1, p2] of segs) {
+          const mx = (p1.x + p2.x) * 0.5;
+          const my = (p1.y + p2.y) * 0.5;
+          const dx = p2.x - p1.x, dy = p2.y - p1.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const curve = isEco ? 18 : Math.min(72, len * 0.14);
+          const cx = mx - (dy / len) * curve;
+          const cy = my + (dx / len) * curve;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.quadraticCurveTo(cx, cy, p2.x, p2.y);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = isEco ? 3.2 : 2.3;
+          ctx.setLineDash(isEco ? [10, 5] : (isBio ? [6, 5] : [12, 6]));
+          ctx.lineDashOffset = -timeSec * (isEco ? 18 : 14);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Flowing directional energy pulse along active corridors
+          if (this.gfxQuality !== "low") {
+            const t = (timeSec * 0.35 + i * 0.27) % 1;
+            const omt = 1 - t;
+            const bx = omt * omt * p1.x + 2 * omt * t * cx + t * t * p2.x;
+            const by = omt * omt * p1.y + 2 * omt * t * cy + t * t * p2.y;
+            ctx.beginPath();
+            ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = beadCol;
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
     _drawCaves(ctx, pal) {
       for (const node of this.folderPos.values()) {
         const f = node.data;
         const baseColor = BIOME_COLORS[f.biome] || "#38bdf8";
+        const isEcotone = f.biome === "ECOTONE";
         const nearFull = f.file_count >= 400 || f.wasteland;
         const isSel = f.folder_id === this.selectedFolderId;
 
-        if (f.level >= 5) {
+        if (isEcotone) {
+          // Crystalline double-hexagon aura for Ecotone Transitional Biomes [ALIFE-V8-ECOTONE]
+          ctx.beginPath();
+          for (let h = 0; h < 6; h++) {
+            const ang = (Math.PI / 3) * h - Math.PI / 6;
+            const hx = node.x + Math.cos(ang) * (node.r + 10);
+            const hy = node.y + Math.sin(ang) * (node.r + 10);
+            if (h === 0) ctx.moveTo(hx, hy);
+            else ctx.lineTo(hx, hy);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = "rgba(45, 212, 191, 0.78)";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([7, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (f.level >= 5) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, node.r + 7, 0, Math.PI * 2);
           ctx.setLineDash([5, 4]);
@@ -483,7 +558,7 @@
         ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
         ctx.fillStyle = pal.caveFill;
         ctx.fill();
-        ctx.lineWidth = isSel ? 4 : (nearFull ? 3 : 2);
+        ctx.lineWidth = isSel ? 4 : (nearFull ? 3 : (isEcotone ? 2.6 : 2));
         ctx.strokeStyle = isSel ? "#ffffff" : (nearFull ? "#f43f5e" : baseColor);
         ctx.stroke();
 
@@ -497,10 +572,11 @@
         }
 
         if (this.showLabels) {
-          ctx.fillStyle = pal.caveText;
+          ctx.fillStyle = isEcotone ? "#2dd4bf" : pal.caveText;
           ctx.font = `600 ${Math.max(10, Math.round(11 / Math.sqrt(Math.max(0.38, this.scale))))}px system-ui`;
           ctx.textAlign = "center";
-          ctx.fillText(`Tầng L${f.level} • ${f.biome} • ${f.file_count}/500 • P${String(f.pheromone).padStart(2, "0")}`, node.x, node.y - node.r - 9);
+          const prefix = isEcotone ? "🌐 Giao Thoa" : `Tầng L${f.level} • ${f.biome}`;
+          ctx.fillText(`${prefix} • ${f.file_count}/500 • P${String(f.pheromone).padStart(2, "0")}`, node.x, node.y - node.r - 9);
         }
       }
     }
@@ -566,8 +642,8 @@
             global.MorphologyV2.drawNonCellEntity(ctx, pos.x, pos.y, 4.2, ext, isInert, timeSec, eid === this.selectedEntityId);
           } else {
             ctx.beginPath();
-            ctx.arc(pos.x, pos.y, (ext === "flor" || ext === "vent") ? 4.4 : ((ext === "seed" || ext === "myco") ? 3.7 : (ext === "virx" ? 3.2 : 2.3)), 0, Math.PI * 2);
-            ctx.fillStyle = ext === "food" ? "#38bdf8" : (ext === "flor" ? "#10b981" : (ext === "myco" ? "#a78bfa" : (ext === "vent" ? "#f97316" : (ext === "seed" ? "#fbbf24" : (ext === "dung" ? "#a16207" : (ext === "virx" ? "#f43f5e" : (isInert ? "#c084fc" : "#2dd4bf")))))));
+            ctx.arc(pos.x, pos.y, (ext === "flor" || ext === "vent") ? 4.4 : ((ext === "seed" || ext === "myco" || ext === "plsm") ? 3.8 : (ext === "virx" ? 3.2 : 2.3)), 0, Math.PI * 2);
+            ctx.fillStyle = ext === "food" ? "#38bdf8" : (ext === "plsm" ? "#e879f9" : (ext === "flor" ? "#10b981" : (ext === "myco" ? "#a78bfa" : (ext === "vent" ? "#f97316" : (ext === "seed" ? "#fbbf24" : (ext === "dung" ? "#a16207" : (ext === "virx" ? "#f43f5e" : (isInert ? "#c084fc" : "#2dd4bf"))))))));
             ctx.fill();
           }
         }
@@ -610,16 +686,27 @@
             ctx.lineWidth = 3;
             ctx.stroke();
           }
-        } else if (fx.type === "MIGRATE" || fx.type === "MYCO_BRIDGE") {
+        } else if (fx.type === "MIGRATE" || fx.type === "MYCO_BRIDGE" || fx.type === "BRIDGE_MIGRATE") {
           const s = this.folderPos.get(fx.src_folder);
           const d = this.folderPos.get(fx.dst_folder);
           if (s && d) {
             const px = s.x + (d.x - s.x) * prog;
             const py = s.y + (d.y - s.y) * prog;
             ctx.beginPath();
-            ctx.arc(px, py, 4.5, 0, Math.PI * 2);
-            ctx.fillStyle = fx.type === "MYCO_BRIDGE" ? `rgba(167, 139, 250, ${alpha})` : `rgba(52, 211, 153, ${alpha})`;
+            ctx.arc(px, py, fx.type === "BRIDGE_MIGRATE" ? 5.5 : 4.5, 0, Math.PI * 2);
+            ctx.fillStyle = fx.type === "BRIDGE_MIGRATE"
+              ? `rgba(45, 212, 191, ${alpha})`
+              : (fx.type === "MYCO_BRIDGE" ? `rgba(167, 139, 250, ${alpha})` : `rgba(52, 211, 153, ${alpha})`);
             ctx.fill();
+          }
+        } else if (fx.type === "HGT_TRANSFER" || fx.type === "BRIDGE_OPENED") {
+          const f = this.folderPos.get(fx.folder_id);
+          if (f) {
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * (0.28 + prog * 0.65), 0, Math.PI * 2);
+            ctx.strokeStyle = fx.type === "HGT_TRANSFER" ? `rgba(232, 121, 249, ${alpha})` : `rgba(45, 212, 191, ${alpha})`;
+            ctx.lineWidth = 2.8;
+            ctx.stroke();
           }
         } else if (fx.type === "SHARE_KIN" || fx.type === "TEND_FLORA") {
           const f = this.folderPos.get(fx.folder_id);
@@ -657,6 +744,20 @@
           mc.moveTo(mapX(p.x), mapY(p.y));
           mc.lineTo(mapX(n.x), mapY(n.y));
           mc.stroke();
+        }
+      }
+      if (this.showCorridors && this.frameData && this.frameData.corridors) {
+        mc.strokeStyle = "rgba(45, 212, 191, 0.72)";
+        mc.lineWidth = 1.1;
+        for (const cor of this.frameData.corridors) {
+          const a = this.folderPos.get(cor.src_folder_id);
+          const b = this.folderPos.get(cor.dst_folder_id);
+          if (a && b) {
+            mc.beginPath();
+            mc.moveTo(mapX(a.x), mapY(a.y));
+            mc.lineTo(mapX(b.x), mapY(b.y));
+            mc.stroke();
+          }
         }
       }
       for (const n of this.folderPos.values()) {

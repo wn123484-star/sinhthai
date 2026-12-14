@@ -3,17 +3,19 @@
   "use strict";
 
   const MATTER_NAMES_VI = {
-    food: "Tinh thể Thức ăn (.food)",
-    flor: "Cụm Thực vật Tự dưỡng (.flor)",
-    myco: "Mạng Nấm Cộng sinh Địa hạ (.myco)",
-    vent: "Suối Khoáng Địa nhiệt (.vent)",
-    seed: "Bào tử Ngủ đông Cryptobiosis (.seed)",
-    dung: "Chất thải Hữu cơ (.dung)",
-    virx: "Thực khuẩn thể Virus (.virx)",
-    pher: "Đám mây Mùi Pheromone (.pher)",
-    dfhd: "Rác trơ Đa hình (.dfhd)",
-    toxn: "Muối Độc tố Trơ (.toxn)",
-    bone: "Khoáng Xương Trơ (.bone)",
+    food: "Tinh thể Dưỡng chất (.food)",
+    plsm: "Bào tử Plasmid Di truyền HGT (.plsm)",
+    flor: "Quần thể Thực vật Tự dưỡng (.flor)",
+    myco: "Mạng Sợi Nấm Cộng sinh (.myco)",
+    vent: "Miệng Phun Địa nhiệt (.vent)",
+    seed: "Bào tử Ẩn sinh Cryptobiosis (.seed)",
+    dung: "Chất hữu cơ Phân rã (.dung)",
+    virx: "Thực khuẩn thể Bacteriophage (.virx)",
+    pher: "Đám mây Tín hiệu Pheromone (.pher)",
+    dfhd: "Cơ chất Khoáng Đa hình (.dfhd)",
+    toxn: "Muối Độc chất Sinh hóa (.toxn)",
+    bone: "Khoáng Xương Hóa thạch (.bone)",
+    biof: "Màng Sinh học Giao Thoa (.biof)",
   };
 
   const TRAIT_NAMES_VI = {
@@ -46,6 +48,32 @@
       await global.GodEyeApi.loadTraitsCatalog();
       const data = await global.GodEyeApi.getCreature(entityId);
       const e = data.entity || {};
+      if (e.ext === "plsm") {
+        const pd = data.dna || {};
+        const pTraits = Object.entries(pd.traits || {}).map(([k, v]) => {
+          const info = global.GodEyeApi.getTraitInfo(k);
+          return `<span class="trait-chip-active" title="${escHtml(info.desc_vi || "")}">${escHtml(info.name_vi || k)} Lv.${v}</span>`;
+        }).join("") || `<span class="muted">Không có allele</span>`;
+        const pMotif = (pd.motif || []).map((m) => `<span class="op-chip">${escHtml(m)}</span>`).join("") || `<span class="muted">Không có</span>`;
+        renderInspectorMessage(`
+          <div class="insp-card">
+            <strong>🧬 ${escHtml(MATTER_NAMES_VI.plsm)}</strong>
+            <div class="muted">Nguồn loài: <code>${escHtml(pd.source_species || e.species_hash || "PLASMID")}</code></div>
+            <div class="kv-grid">
+              <div class="kv-item"><span>Mã bào tử</span><strong>${escHtml(e.entity_id)}</strong></div>
+              <div class="kv-item"><span>Năng lượng</span><strong>${e.energy}</strong></div>
+              <div class="kv-item"><span>Hết hạn TTL</span><strong>Tick ${e.expires_tick}</strong></div>
+              <div class="kv-item"><span>Con đường chuyển hóa</span><strong>${escHtml(pd.pathway || "Trung lập")}</strong></div>
+            </div>
+            <strong>✨ Allele Chuyển Gen Ngang (HGT)</strong>
+            <div class="chip-row">${pTraits}</div>
+            <strong>🧠 Mô-típ Bản Năng Kèm Theo</strong>
+            <div class="chip-row">${pMotif}</div>
+            <div class="kv-item"><span>Sinh cảnh hiện tại</span><strong>${escHtml(e.rel_path)}</strong></div>
+          </div>
+        `);
+        return;
+      }
       if (e.ext !== "cell") {
         const label = MATTER_NAMES_VI[e.ext] || `Vật chất đột biến (.${e.ext})`;
         const subTag = e.subtype ? `.${e.ext}_${String(e.subtype).toLowerCase()}` : `.${e.ext}`;
@@ -66,17 +94,19 @@
       }
 
       const dna = data.dna || {};
+      const genInfo = data.genome || {};
       const sp = data.species || {};
-      const roleVi = global.GodEyeApi.ROLE_VI[sp.diet_role] || "Ăn cỏ";
+      const roleVi = global.GodEyeApi.ROLE_VI[sp.diet_role] || "Ăn thực vật";
       const brainOps = dna.brain || [];
       const brainChips = brainOps.map((op) => {
-        const cls = String(op).startsWith("IF_") ? "op-chip" : ((op === "SHARE_KIN" || op === "TEND_FLORA") ? "op-chip" : "op-chip");
-        const st = String(op).startsWith("IF_") ? "border-color:#38bdf8;color:#38bdf8" : ((op === "SHARE_KIN" || op === "TEND_FLORA") ? "border-color:#10b981;color:#10b981" : (op === "FLEE_PREDATOR" || op === "SEEK_FOOD" || op === "HUNT_PREY" || op === "REST" ? "border-color:#fbbf24;color:#fbbf24" : ""));
-        return `<span class="${cls}" style="${st}">${escHtml(op)}</span>`;
+        const st = String(op).startsWith("IF_") ? "border-color:#38bdf8;color:#38bdf8" : ((op === "SHARE_KIN" || op === "TEND_FLORA" || op === "CROSS_BRIDGE" || op === "ABSORB_PLASMID") ? "border-color:#10b981;color:#10b981" : (op === "FLEE_PREDATOR" || op === "SEEK_FOOD" || op === "HUNT_PREY" || op === "REST" ? "border-color:#fbbf24;color:#fbbf24" : ""));
+        return `<span class="op-chip" style="${st}">${escHtml(op)}</span>`;
       }).join("");
-      const gatesN = new Set(brainOps.filter((op) => String(op).startsWith("IF_"))).size;
-      const smartN = new Set(brainOps.filter((op) => ["SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST"].includes(op))).size;
-      const iqEst = Math.min(100, (dna.vision ?? 0) * 8 + Math.min(24, gatesN * 8) + Math.min(28, smartN * 7) + (brainOps.includes("SHARE_KIN") ? 6 : 0) + (brainOps.includes("TEND_FLORA") ? 6 : 0));
+      const iqEst = genInfo.iq ?? 0;
+      const gciVal = genInfo.gci ?? 0;
+      const ploidyLbl = genInfo.ploidy === 3 ? "Tam bội (3n)" : (genInfo.ploidy === 2 ? "Lưỡng bội (2n)" : "Đơn bội (1n)");
+      const regChips = Object.entries(genInfo.reg_switches || dna.reg_switches || {}).map(([rk, rv]) => `<span class="op-chip">${escHtml(rk)} → ${escHtml(rv)}</span>`).join("") || `<span class="muted">Chưa kích hoạt công tắc GRN</span>`;
+      const synChips = (genInfo.active_synergies || []).map((s) => `<span class="synergy-chip" title="${escHtml(s.desc_vi || "")}">✨ ${escHtml(s.name_vi)}</span>`).join("") || `<span class="muted">Chưa đạt tổ hợp hợp lực Epistasis</span>`;
       const digestChips = (dna.digest || []).map((d) => `<span class="op-chip">${escHtml(d)}</span>`).join("");
       const traitEntries = Object.entries(dna.traits || {}).filter(([, v]) => Number(v) > 0);
       const traitChips = traitEntries.length
@@ -86,8 +116,8 @@
             const tip = info.desc_vi ? ` title="${escHtml(info.desc_vi)}"` : "";
             return `<span class="trait-chip-active"${tip}>${escHtml(label)} Lv.${v}</span>`;
           }).join("")
-        : `<span class="muted">Chưa đột biến thuộc tính mới</span>`;
-      const toxText = dna.toxic_hash ? `☣️ Có độc (${escHtml(dna.toxic_hash)})` : "Không độc tố";
+        : `<span class="muted">Chưa đột biến allele chuyên hóa</span>`;
+      const toxText = dna.toxic_hash ? `☣️ Độc sinh học (${escHtml(dna.toxic_hash)})` : "Không độc tố";
 
       renderInspectorMessage(`
         <div class="insp-card">
@@ -111,25 +141,29 @@
         </div>
 
         <div class="insp-card">
-          <strong>📊 Sinh Lý &amp; Gia Phả</strong>
+          <strong>📊 Sinh Lý, Kiến Trúc Hệ Gen &amp; Gia Phả</strong>
           <div class="kv-grid">
-            <div class="kv-item"><span>Năng lượng</span><strong>${e.energy} / 2000</strong></div>
-            <div class="kv-item"><span>Chi phí BMR / Tick</span><strong>${e.bmr}</strong></div>
-            <div class="kv-item"><span>Thị giác (Vision)</span><strong>${dna.vision ?? 0} • 🧠 IQ ~${iqEst}</strong></div>
-            <div class="kv-item"><span>Hành động (Max AP)</span><strong>${dna.max_ap ?? 1}</strong></div>
-            <div class="kv-item"><span>Hiệu suất tiêu hóa</span><strong>${dna.efficiency_pct ?? 50}%</strong></div>
-            <div class="kv-item"><span>Phòng thủ Độc tố</span><strong>${toxText}</strong></div>
-            <div class="kv-item"><span>Cha / Mẹ</span><strong>${escHtml(e.parent_m)} × ${escHtml(e.parent_f)}</strong></div>
-            <div class="kv-item"><span>Nhiễm virus</span><strong>${e.infected_until_tick > e.updated_tick ? "Có (BMR x2)" : "Khỏe mạnh"}</strong></div>
+            <div class="kv-item"><span>Phức hợp Hệ Gen (GCI)</span><strong>🧬 ${gciVal} / 100</strong></div>
+            <div class="kv-item"><span>Thị giác &amp; Trí tuệ IQ</span><strong>Vis ${dna.vision ?? 0}/3 • 🧠 ${iqEst}/100</strong></div>
+            <div class="kv-item"><span>Độ bội NST &amp; Số lĩnh vực</span><strong>${ploidyLbl} • ${genInfo.domain_diversity ?? 0}/32</strong></div>
+            <div class="kv-item"><span>Con đường chuyển hóa</span><strong>${escHtml(genInfo.pathway_vi || "Cơ bản")}</strong></div>
+            <div class="kv-item"><span>Năng lượng / Chi phí BMR</span><strong>${e.energy} • BMR ${e.bmr}/t</strong></div>
+            <div class="kv-item"><span>Hành động (Max AP) / Hiệu suất</span><strong>${dna.max_ap ?? 1} AP • ${dna.efficiency_pct ?? 50}%</strong></div>
+            <div class="kv-item"><span>Phòng thủ Hóa sinh</span><strong>${toxText}</strong></div>
+            <div class="kv-item"><span>Cha × Mẹ / Miễn dịch</span><strong>${escHtml(e.parent_m)} × ${escHtml(e.parent_f)} • ${e.infected_until_tick > e.updated_tick ? "Nhiễm .virx" : "Khỏe"}</strong></div>
           </div>
         </div>
 
         <div class="insp-card">
-          <strong>🥗 Phổ Tiêu Hóa (Digest)</strong>
+          <strong>✨ Hợp Lực Gen (Epistasis)</strong>
+          <div class="chip-row">${synChips}</div>
+          <strong>🎛️ Mạng Điều Hòa Biểu Sinh (GRN)</strong>
+          <div class="chip-row">${regChips}</div>
+          <strong>🥗 Phổ Sinh Dưỡng (Digest)</strong>
           <div class="chip-row">${digestChips}</div>
-          <strong>✨ Thuộc Tính Tiến Hóa (Traits)</strong>
+          <strong>🧬 Các Allele Đang Biểu Hiện (${traitEntries.length})</strong>
           <div class="chip-row">${traitChips}</div>
-          <strong>🧠 Chuỗi Bản Năng Đầy Đủ (Brain)</strong>
+          <strong>🧠 Chuỗi Bản Năng Hành Vi (Brain)</strong>
           <div class="chip-row">${brainChips}</div>
           <div class="muted">Tệp: <code>${escHtml(e.filename || "")}</code> • Đồng loại: ${(data.siblings || []).length}</div>
         </div>
@@ -175,20 +209,27 @@
       const genes = (await global.GodEyeApi.getGeneBank()).items || [];
       const optHtml = genes.map((g) => `<option value="${escHtml(g.gene_id)}">${escHtml(g.custom_name)} (${escHtml(global.GodEyeApi.ROLE_VI[g.trophic_role] || g.trophic_role)})</option>`).join("");
 
+      const corList = data.corridors || [];
+      const corHtml = corList.length
+        ? corList.map((c) => `<span class="ecotone-pill">🌐 ${escHtml(c.bridge_type)} • ${escHtml(c.biome_mix)} • Ổn định ${c.stability}% • Lưu lượng ${c.flux_count}</span>`).join("")
+        : `<span class="muted">Chưa nối hành lang chéo nào</span>`;
+
       renderInspectorMessage(`
         <div class="insp-card">
-          <strong>🕳️ Thông Tin Hang Tầng L${f.level} — ${escHtml(biomeVi)}</strong>
+          <strong>${f.biome === "ECOTONE" ? "🌐 Vùng Chuyển Tiếp Giao Thoa (Ecotone)" : `🕳️ Sinh Cảnh Tầng L${f.level} — ${escHtml(biomeVi)}`}</strong>
           <div class="muted">${escHtml(f.rel_path)}</div>
           <div class="kv-grid">
             <div class="kv-item"><span>Sức chứa tệp</span><strong>${f.file_count} / 500</strong></div>
-            <div class="kv-item"><span>Mùi Pheromone</span><strong>_P${String(f.pheromone).padStart(2, "0")}</strong></div>
-            <div class="kv-item"><span>Đào bởi loài</span><strong>${escHtml(f.dug_by_species || "GENESIS")}</strong></div>
+            <div class="kv-item"><span>Tín hiệu Pheromone</span><strong>_P${String(f.pheromone).padStart(2, "0")}</strong></div>
+            <div class="kv-item"><span>Kiến tạo bởi</span><strong>${escHtml(f.dug_by_species || "GENESIS")}</strong></div>
             <div class="kv-item"><span>Khởi tạo tại Tick</span><strong>${f.created_tick || 0}</strong></div>
-            <div class="kv-item"><span>Sinh vật / Thức ăn</span><strong>${bd.cell || 0} .cell • ${bd.food || 0} .food</strong></div>
+            <div class="kv-item"><span>Sinh vật / Dưỡng chất / Plasmid</span><strong>${bd.cell || 0} .cell • ${bd.food || 0} .food • ${bd.plsm || 0} .plsm</strong></div>
             <div class="kv-item"><span>Sinh quyển (.flor/.myco/.vent/.seed)</span><strong>${bd.flor || 0} • ${bd.myco || 0} • ${bd.vent || 0} • ${bd.seed || 0}</strong></div>
-            <div class="kv-item"><span>Phân rã / Virus / Rác</span><strong>${bd.dung || 0} • ${bd.virx || 0} • ${bd.inert || 0}</strong></div>
+            <div class="kv-item"><span>Phân rã / Thực khuẩn / Khoáng trơ</span><strong>${bd.dung || 0} • ${bd.virx || 0} • ${bd.inert || 0}</strong></div>
           </div>
-          <div class="kv-item"><span>Tổng năng lượng trong hang</span><strong>${data.total_energy || 0}</strong></div>
+          <div class="kv-item"><span>Tổng năng lượng sinh cảnh</span><strong>${data.total_energy || 0}</strong></div>
+          <strong>🌐 Hành Lang Giao Thoa &amp; Xuyên Tầng Đang Kết Nối</strong>
+          <div class="chip-row">${corHtml}</div>
         </div>
         <div class="insp-card">
           <strong>💉 Cấy Nhánh Gen Vào Hang Này</strong>

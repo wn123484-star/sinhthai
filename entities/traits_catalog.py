@@ -1,10 +1,36 @@
-"""320-Trait Scientific Biological Catalog (16 Domains x 20 Traits) & O(k) Effect Engine. # [ALIFE-V7-TRAITS]"""
+"""1,024-Allele Scientific Biological Catalog (32 Domains x 32 Traits), 24 Epistasis Synergies & O(k) Engine. # [ALIFE-V8-GENOME]"""
 
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from entities.traits_v8_data import (
+    GENE_SYNERGIES,
+    V8_EXPAND_EXISTING_16,
+    V8_NEW_FAMILIES_VI,
+    _V8_NEW_DOMAIN_RAW,
+)
+
+METABOLIC_PATHWAYS: tuple[str, ...] = (
+    "GLYCOLYSIS",
+    "CHEMO_OXIDATIVE",
+    "PHOTO_MIXOTROPH",
+    "FERMENT_SAPRO",
+    "LITHOTROPH",
+    "SYMBIO_FLUX",
+)
+METABOLIC_PATHWAY_VI: dict[str, str] = {
+    "GLYCOLYSIS": "Đường phân hiếu khí (Glycolysis)",
+    "CHEMO_OXIDATIVE": "Oxy hóa sinh năng (Chemo-Oxidative)",
+    "PHOTO_MIXOTROPH": "Quang dưỡng hỗn hợp (Photo-Mixotroph)",
+    "FERMENT_SAPRO": "Lên men hoại sinh (Ferment-Sapro)",
+    "LITHOTROPH": "Hóa dưỡng khoáng (Lithotroph)",
+    "SYMBIO_FLUX": "Cộng sinh dòng chảy (Symbio-Flux)",
+}
+REGULATORY_CONDITIONS: tuple[str, ...] = ("WINTER", "DROUGHT", "ECOTONE", "DEEP", "LOW_E", "CROWDED")
+REGULATORY_RESPONSES: tuple[str, ...] = ("bmr_save", "defense_amp", "forage_amp", "immune_amp", "corridor_amp")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +98,14 @@ class TraitEffectProfile:
     bmr_low_e: int = 0
     bmr_sparse: int = 0
     cold_shield: int = 0
+    corridor_affinity: int = 0
+    hgt_affinity: int = 0
+    plasmid_yield: int = 0
+    epigenetic_adapt: int = 0
+    bmr_ecotone: int = 0
+    synergy_count: int = 0
+    domain_diversity: int = 0
+    active_synergies: tuple[str, ...] = ()
 
 
 TRAIT_FAMILIES_VI: dict[str, str] = {
@@ -91,6 +125,7 @@ TRAIT_FAMILIES_VI: dict[str, str] = {
     "epigenetics": "🧬 Biểu Sinh & Đa Bào",
     "reproduction": "🥚 Sinh Sản & Bào Tử",
     "communication": "📡 Giao Tiếp & Văn Hóa",
+    **V8_NEW_FAMILIES_VI,
 }
 
 # Compact data-driven definitions: 16 domains x 20 real biological traits = 320 traits! # [ALIFE-V7-TRAITS]
@@ -450,42 +485,73 @@ _DOMAIN_RAW: dict[str, tuple[tuple[str, int, str, str, str, tuple[str, ...]], ..
     ),
 }
 
+_ALL_DOMAIN_RAW: dict[str, tuple[tuple[str, int, str, str, str, tuple[str, ...]], ...]] = {
+    fam: _DOMAIN_RAW[fam] + V8_EXPAND_EXISTING_16[fam] for fam in _DOMAIN_RAW
+}
+_ALL_DOMAIN_RAW.update(_V8_NEW_DOMAIN_RAW)
+
 TRAIT_SPECS: tuple[TraitSpec, ...] = tuple(
     TraitSpec(key=k, max_level=ml, family=fam, family_vi=TRAIT_FAMILIES_VI[fam], name_vi=nv, desc_vi=dv, effect=eff, catalysts=cats)
-    for fam, items in _DOMAIN_RAW.items()
+    for fam, items in _ALL_DOMAIN_RAW.items()
     for (k, ml, nv, dv, eff, cats) in items
 )
 
 TRAIT_SPEC_MAP: dict[str, TraitSpec] = {s.key: s for s in TRAIT_SPECS}
-TRAIT_LIMITS_320: dict[str, int] = {s.key: s.max_level for s in TRAIT_SPECS}
-TRAIT_LIMITS_64: dict[str, int] = TRAIT_LIMITS_320
-TRAIT_LIMITS_54: dict[str, int] = TRAIT_LIMITS_320
+TRAIT_LIMITS_1024: dict[str, int] = {s.key: s.max_level for s in TRAIT_SPECS}
+TRAIT_LIMITS_320: dict[str, int] = TRAIT_LIMITS_1024
+TRAIT_LIMITS_64: dict[str, int] = TRAIT_LIMITS_1024
+TRAIT_LIMITS_54: dict[str, int] = TRAIT_LIMITS_1024
+SYNERGY_MAP = {s.synergy_id: s for s in GENE_SYNERGIES}
 
 _CATALYST_INDEX: dict[str, tuple[str, ...]] = {}
 for _tag in {t for s in TRAIT_SPECS for t in s.catalysts}:
     _CATALYST_INDEX[_tag] = tuple(s.key for s in TRAIT_SPECS if _tag in s.catalysts)
 
+_PUBLIC_CATALOG_CACHE: list[dict[str, Any]] | None = None
+_PUBLIC_SYNERGIES_CACHE: list[dict[str, Any]] | None = None
+
 
 def get_trait_catalog_public() -> list[dict[str, Any]]:
-    """Export complete 320-trait catalog for GodEye Studio Trait Atlas & Tooltips. # [ALIFE-V7-TRAITS]"""
-    return [
-        {
-            "key": s.key,
-            "max_level": s.max_level,
-            "family": s.family,
-            "family_vi": s.family_vi,
-            "name_vi": s.name_vi,
-            "desc_vi": s.desc_vi,
-        }
-        for s in TRAIT_SPECS
-    ]
+    """Export complete 1,024-allele catalog (32 domains) cached for <1ms API reads. # [ALIFE-V8-GENOME]"""
+    global _PUBLIC_CATALOG_CACHE
+    if _PUBLIC_CATALOG_CACHE is None:
+        _PUBLIC_CATALOG_CACHE = [
+            {
+                "key": s.key,
+                "max_level": s.max_level,
+                "family": s.family,
+                "family_vi": s.family_vi,
+                "name_vi": s.name_vi,
+                "desc_vi": s.desc_vi,
+            }
+            for s in TRAIT_SPECS
+        ]
+    return _PUBLIC_CATALOG_CACHE
+
+
+def get_gene_synergies_public() -> list[dict[str, Any]]:
+    """Export all 24 epistasis gene synergies for GodEye Genome Studio. # [ALIFE-V8-GENOME]"""
+    global _PUBLIC_SYNERGIES_CACHE
+    if _PUBLIC_SYNERGIES_CACHE is None:
+        _PUBLIC_SYNERGIES_CACHE = [
+            {
+                "id": s.synergy_id,
+                "name_vi": s.name_vi,
+                "desc_vi": s.desc_vi,
+                "req_domains": [TRAIT_FAMILIES_VI.get(d, d) for d in s.req_domains],
+                "req_domain_keys": list(s.req_domains),
+            }
+            for s in GENE_SYNERGIES
+        ]
+    return _PUBLIC_SYNERGIES_CACHE
 
 
 def aggregate_trait_effects(traits: dict[str, Any] | None) -> TraitEffectProfile:
-    """Aggregate all active organism traits into a compact O(k) pure-integer profile. # [ALIFE-V7-TRAITS]"""
+    """Aggregate active organism traits + evaluate 24 epistasis synergies in O(k). # [ALIFE-V8-GENOME]"""
     prof = TraitEffectProfile()
     if not traits:
         return prof
+    domains: set[str] = set()
     for k, raw_v in traits.items():
         if not raw_v:
             continue
@@ -493,11 +559,22 @@ def aggregate_trait_effects(traits: dict[str, Any] | None) -> TraitEffectProfile
         if spec is None:
             continue
         lvl = int(raw_v)
+        domains.add(spec.family)
         eff = spec.effect
         if eff == "energy_cap":
             prof.energy_cap_bonus += lvl * 180
         else:
             setattr(prof, eff, getattr(prof, eff) + lvl)
+    prof.domain_diversity = len(domains)
+    if prof.domain_diversity >= 2:
+        active: list[str] = []
+        for syn in GENE_SYNERGIES:
+            if syn.req_domains[0] in domains and syn.req_domains[1] in domains:
+                active.append(syn.synergy_id)
+                setattr(prof, syn.bonus_field, getattr(prof, syn.bonus_field) + syn.bonus_amount)
+        if active:
+            prof.synergy_count = len(active)
+            prof.active_synergies = tuple(active)
     return prof
 
 
@@ -507,8 +584,8 @@ def pick_catalyst_trait(
     diet_catalyst: str = "",
     folder_biome: str = "",
 ) -> str:
-    """Select an evolvable trait from all 320 traits (40% open-ended + 60% ecological niche). # [ALIFE-V7-TRAITS]"""
-    if rng.random() < 0.40:
+    """Select an evolvable trait from all 1,024 alleles (48% open-ended + 52% ecological niche). # [ALIFE-V8-GENOME]"""
+    if rng.random() < 0.48:
         return rng.choice(TRAIT_SPECS).key
     tags: list[str] = []
     if folder_biome:
@@ -520,7 +597,7 @@ def pick_catalyst_trait(
         tags.extend(("CELL", "PRED"))
     elif "dung" in exts:
         tags.append("DUNG")
-    elif any(x not in {"food", "cell", "dung", "pher", "virx", "flor", "seed", "myco", "vent"} for x in exts):
+    elif any(x not in {"food", "cell", "dung", "pher", "virx", "flor", "seed", "myco", "vent", "plsm"} for x in exts):
         tags.append("INERT")
     else:
         tags.append("HERB")
@@ -548,8 +625,10 @@ def compute_effective_bmr_adjustment(
     folder_files: int = 50,
     micro_climate_enabled: bool = True,
     profile: TraitEffectProfile | None = None,
+    pathway: str = "",
+    reg_switches: dict[str, str] | None = None,
 ) -> tuple[int, int]:
-    """Compute BMR discount & cold shield via aggregated 320-trait O(k) profile. # [ALIFE-V7-TRAITS]"""
+    """Compute BMR discount & cold shield via 1,024-allele profile, pathway & GRN switches. # [ALIFE-V8-GENOME]"""
     p = profile if profile is not None else aggregate_trait_effects(traits)
     discount = 0
     if p.bmr_flora > 0 and in_flora:
@@ -568,6 +647,8 @@ def compute_effective_bmr_adjustment(
         discount += 1
     if p.bmr_cold > 0 and biome == "TUYET":
         discount += 1
+    if p.bmr_ecotone > 0 and biome == "ECOTONE":
+        discount += 1
     if p.bmr_low_e > 0 and energy < 140:
         discount += 1
     if p.colony_sync > 0 and kin_here >= 3:
@@ -578,6 +659,19 @@ def compute_effective_bmr_adjustment(
         discount += 1
     if p.bmr_heat > 0 and season == "DROUGHT":
         discount += 1
+    if p.epigenetic_adapt > 0 and (season in ("WINTER", "DROUGHT") or biome == "ECOTONE"):
+        discount += 1
+    if pathway == "PHOTO_MIXOTROPH" and (in_flora or biome in ("RUNG", "BIEN")):
+        discount += 1
+    elif pathway == "LITHOTROPH" and (level >= 3 or biome == "HANG"):
+        discount += 1
+    elif pathway == "SYMBIO_FLUX" and (in_myco or biome == "ECOTONE"):
+        discount += 1
+    if reg_switches:
+        if reg_switches.get(season) == "bmr_save" or (biome == "ECOTONE" and reg_switches.get("ECOTONE") == "bmr_save"):
+            discount += 1
+        elif (level >= 3 and reg_switches.get("DEEP") == "bmr_save") or (energy < 140 and reg_switches.get("LOW_E") == "bmr_save"):
+            discount += 1
 
     micro_tax = 0
     if micro_climate_enabled:
@@ -588,12 +682,12 @@ def compute_effective_bmr_adjustment(
         elif level >= 4 and p.bmr_deep == 0 and p.dig_bonus == 0:
             micro_tax = 1
 
-    eff_raw = max(1, raw_bmr + micro_tax - min(2, discount))
+    eff_raw = max(1, raw_bmr + micro_tax - min(3, discount))
     cold_shield = 1 if (season == "WINTER" and (p.cold_shield > 0 or p.bmr_cold > 0 or in_vent)) else 0
     return eff_raw, cold_shield
 
 
 def compute_max_energy_cap(base_cap: int, traits: dict[str, Any], profile: TraitEffectProfile | None = None) -> int:
-    """Expand cellular energy ceiling from all energy-storage traits cleanly. # [ALIFE-V7-TRAITS]"""
+    """Expand cellular energy ceiling from all energy-storage traits cleanly. # [ALIFE-V8-GENOME]"""
     p = profile if profile is not None else aggregate_trait_effects(traits)
-    return int(base_cap) + min(1400, int(p.energy_cap_bonus))
+    return int(base_cap) + min(1800, int(p.energy_cap_bonus))

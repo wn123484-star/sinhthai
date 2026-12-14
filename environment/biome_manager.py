@@ -81,26 +81,44 @@ class BiomeManager:
         return rec
 
     def get_children(self, cache: WorldMemoryCache, folder_id: str) -> list[FolderRecord]:
-        return [f for f in cache.folders.values() if f.parent_id == folder_id]
+        cids = cache.children_by_parent.get(folder_id)
+        if not cids:
+            return []
+        return [cache.folders[cid] for cid in cids if cid in cache.folders]
 
     def get_siblings(self, cache: WorldMemoryCache, folder_id: str) -> list[FolderRecord]:
         cur = cache.folders.get(folder_id)
         if cur is None:
             return []
-        return [f for f in cache.folders.values() if f.parent_id == cur.parent_id and f.folder_id != folder_id]
+        sids = cache.children_by_parent.get(cur.parent_id)
+        if not sids:
+            return []
+        return [cache.folders[sid] for sid in sids if sid != folder_id and sid in cache.folders]
 
     def visible_folders(self, cache: WorldMemoryCache, folder_id: str, vision: int) -> list[FolderRecord]:
-        """Return folders perceivable according to creature vision (0..3). # [ALIFE-T015]"""
+        """Return folders perceivable according to creature vision (0..3) including Ecotone corridors. # [ALIFE-V8-ECOTONE]"""
         cur = cache.folders.get(folder_id)
         if cur is None:
             return []
         result = [cur]
+        seen = {folder_id}
         if vision >= 1:
-            result.extend(self.get_children(cache, folder_id))
-        if vision >= 2 and cur.parent_id and cur.parent_id in cache.folders:
+            for f in self.get_children(cache, folder_id):
+                if f.folder_id not in seen:
+                    seen.add(f.folder_id)
+                    result.append(f)
+            for cf, _cor in cache.get_corridor_neighbors(folder_id):
+                if cf.folder_id not in seen:
+                    seen.add(cf.folder_id)
+                    result.append(cf)
+        if vision >= 2 and cur.parent_id and cur.parent_id in cache.folders and cur.parent_id not in seen:
+            seen.add(cur.parent_id)
             result.append(cache.folders[cur.parent_id])
         if vision >= 3:
-            result.extend(self.get_siblings(cache, folder_id))
+            for f in self.get_siblings(cache, folder_id):
+                if f.folder_id not in seen:
+                    seen.add(f.folder_id)
+                    result.append(f)
         return result
 
     def add_pheromone(self, cache: WorldMemoryCache, folder_id: str, delta: int) -> None:

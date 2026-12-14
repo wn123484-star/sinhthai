@@ -9,8 +9,23 @@ from collections import Counter
 from typing import Any
 
 from core.validator import CORE_EXTENSIONS
-from entities.creature import CONDITIONAL_GATES, classify_guild, compute_cognitive_iq
-from entities.traits_catalog import TRAIT_SPECS, get_trait_catalog_public
+from entities.creature import (
+    CONDITIONAL_GATES,
+    classify_guild,
+    compute_cognitive_iq,
+    compute_genome_complexity,
+    normalize_pathway,
+    normalize_ploidy,
+    normalize_reg_switches,
+    normalize_traits,
+)
+from entities.traits_catalog import (
+    TRAIT_FAMILIES_VI,
+    TRAIT_SPECS,
+    aggregate_trait_effects,
+    get_gene_synergies_public,
+    get_trait_catalog_public,
+)
 
 
 def _shannon_diversity(species_counts: dict[str, int]) -> tuple[float, float]:
@@ -52,13 +67,13 @@ def _health_diagnosis(
     score = max(5, min(100, score))
 
     if score >= 80:
-        verdict = "Hệ sinh thái rất khỏe mạnh: đa dạng loài cao, đủ chuỗi thức ăn và đào hang sâu."
+        verdict = "Hệ sinh thái tối ưu: đa dạng sinh học cao, cấu trúc lưới dinh dưỡng cân bằng và hệ gen tiến hóa sâu."
     elif score >= 55:
-        verdict = "Hệ sinh thái ổn định: chọn lọc tự nhiên đang diễn ra và duy trì sinh sản đều."
+        verdict = "Hệ sinh thái ổn định: chọn lọc tự nhiên vận hành tích cực, tái tổ hợp gen và sinh sản đều."
     elif score >= 30:
-        verdict = "Hệ sinh thái đang chịu áp lực tài nguyên hoặc thiếu đa dạng chuỗi dinh dưỡng."
+        verdict = "Hệ sinh thái chịu áp lực tài nguyên hoặc thiếu cân đối giữa các bậc sinh dưỡng."
     else:
-        verdict = "Cảnh báo mong manh: dân số hoặc đa dạng loài thấp, dễ đối mặt nguy cơ sụp đổ."
+        verdict = "Cảnh báo mong manh: mật độ quần thể hoặc đa dạng loài thấp, cần theo dõi nguy cơ suy giảm."
     return score, verdict
 
 
@@ -68,8 +83,11 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
     brain_counter: Counter[str] = Counter()
     brain_rep_sp: dict[str, str] = {}
     trait_counts: Counter[str] = Counter()
+    synergy_counts: Counter[str] = Counter()
+    pathway_counts: Counter[str] = Counter()
+    active_domains: set[str] = set()
     sum_v = sum_ap = sum_eff = sum_blen = toxic_c = dig_c = sum_gen = max_gen = 0
-    sum_iq = max_iq = smart_c = coop_c = 0
+    sum_iq = max_iq = sum_gci = max_gci = smart_c = coop_c = poly_c = grn_c = sum_dom = sum_syn = 0
 
     for r in cell_rows:
         sh = r["species_hash"] or "UNKNOWN"
@@ -77,31 +95,49 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
         gen = int(r["generation"] or 0)
         sum_gen += gen
         max_gen = max(max_gen, gen)
-        dna = json.loads(r["dna_json"]) if r["dna_json"] else {}
-        guild = classify_guild(dna)
-        trophic[guild] = trophic.get(guild, 0) + 1
+        try:
+            dna = json.loads(r["dna_json"]) if r["dna_json"] else {}
+        except ValueError:
+            dna = {}
+        trophic[classify_guild(dna)] = trophic.get(classify_guild(dna), 0) + 1
         sum_v += int(dna.get("vision", 0))
         sum_ap += int(dna.get("max_ap", 1))
         sum_eff += int(dna.get("efficiency_pct", 50))
         brain = [str(x) for x in dna.get("brain", [])]
         sum_blen += len(brain)
-        if dna.get("toxic_hash"):
-            toxic_c += 1
-        if "DIG" in brain:
-            dig_c += 1
-        iq = compute_cognitive_iq(dna)
+        toxic_c += 1 if dna.get("toxic_hash") else 0
+        dig_c += 1 if "DIG" in brain else 0
+        traits = normalize_traits(dna.get("traits"))
+        prof = aggregate_trait_effects(traits)
+        iq = compute_cognitive_iq(dna, profile=prof)
+        gci = compute_genome_complexity(dna, profile=prof)
         sum_iq += iq
         max_iq = max(max_iq, iq)
-        if any(op in CONDITIONAL_GATES for op in brain):
-            smart_c += 1
-        if "SHARE_KIN" in brain or "TEND_FLORA" in brain:
-            coop_c += 1
-        for tk, tv in (dna.get("traits") or {}).items():
-            if int(tv or 0) > 0:
+        sum_gci += gci
+        max_gci = max(max_gci, gci)
+        sum_dom += prof.domain_diversity
+        sum_syn += prof.synergy_count
+        smart_c += 1 if any(op in CONDITIONAL_GATES for op in brain) else 0
+        coop_c += 1 if ("SHARE_KIN" in brain or "TEND_FLORA" in brain or "CROSS_BRIDGE" in brain) else 0
+        poly_c += 1 if normalize_ploidy(dna.get("ploidy", 1)) >= 2 else 0
+        grn_c += 1 if normalize_reg_switches(dna.get("reg_switches")) else 0
+        pw = normalize_pathway(dna.get("pathway"))
+        if pw:
+            pathway_counts[pw] += 1
+        for syn_id in prof.active_synergies:
+            synergy_counts[syn_id] += 1
+        for tk, tv in traits.items():
+            if tv > 0:
                 trait_counts[tk] += 1
         bkey = " → ".join(brain[:6]) or "RANDOM_WALK"
         brain_counter[bkey] += 1
         brain_rep_sp.setdefault(bkey, sh)
+
+    from entities.traits_catalog import TRAIT_SPEC_MAP
+    for tk in trait_counts:
+        sp = TRAIT_SPEC_MAP.get(tk)
+        if sp is not None:
+            active_domains.add(sp.family)
 
     n = len(cell_rows)
     shannon_h, evenness = _shannon_diversity(dict(species_counts))
@@ -116,6 +152,11 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
         "emergent_traits": dict(trait_counts),
         "traits_catalog_total": len(TRAIT_SPECS),
         "traits_emerged_count": len(trait_counts),
+        "active_domains_count": len(active_domains),
+        "domains_total": len(TRAIT_FAMILIES_VI),
+        "active_synergies": dict(synergy_counts),
+        "synergies_catalog": get_gene_synergies_public(),
+        "pathways": dict(pathway_counts),
         "trait_catalog": get_trait_catalog_public(),
         "dna_complexity": {
             "avg_vision": round(sum_v / n, 2) if n else 0.0,
@@ -124,6 +165,12 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             "avg_brain_len": round(sum_blen / n, 2) if n else 0.0,
             "avg_iq": round(sum_iq / n, 1) if n else 0.0,
             "max_iq": max_iq,
+            "avg_gci": round(sum_gci / n, 1) if n else 0.0,
+            "max_gci": max_gci,
+            "avg_domains_per_cell": round(sum_dom / n, 2) if n else 0.0,
+            "avg_synergies_per_cell": round(sum_syn / n, 2) if n else 0.0,
+            "polyploid_pct": round((poly_c * 100.0) / n, 1) if n else 0.0,
+            "grn_switch_pct": round((grn_c * 100.0) / n, 1) if n else 0.0,
             "conditional_brain_pct": round((smart_c * 100.0) / n, 1) if n else 0.0,
             "cooperative_pct": round((coop_c * 100.0) / n, 1) if n else 0.0,
             "toxic_pct": round((toxic_c * 100.0) / n, 1) if n else 0.0,
@@ -139,6 +186,59 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
             }
             for seq, cnt in brain_counter.most_common(5)
         ],
+    }
+
+
+def _read_v8_corridor_and_hgt_summary(conn: sqlite3.Connection, live_traits: dict[str, int]) -> dict[str, Any]:
+    """Read Ecotone corridor topology, HGT transfers & historical allelic discovery Read-Only. # [ALIFE-V8-GENOME]"""
+    discovered: set[str] = set(live_traits.keys())
+    v8_stats: dict[str, int] = {"hgt_transfers_total": 0, "corridor_flux_total": 0, "hybrid_births_total": 0}
+    try:
+        rows = conn.execute(
+            "SELECT meta_key, meta_value FROM simulation_meta WHERE meta_key IN ('discovered_traits', 'v8_stats')"
+        ).fetchall()
+        for r in rows:
+            if r["meta_key"] == "discovered_traits" and r["meta_value"]:
+                parsed = json.loads(r["meta_value"])
+                if isinstance(parsed, list):
+                    discovered.update(str(x) for x in parsed)
+            elif r["meta_key"] == "v8_stats" and r["meta_value"]:
+                parsed = json.loads(r["meta_value"])
+                if isinstance(parsed, dict):
+                    v8_stats["hgt_transfers_total"] = int(parsed.get("hgt_transfers_total", 0))
+                    v8_stats["corridor_flux_total"] = int(parsed.get("corridor_flux_total", 0))
+                    v8_stats["hybrid_births_total"] = int(parsed.get("hybrid_births_total", 0))
+    except (sqlite3.OperationalError, ValueError):
+        pass
+
+    cor_total = eco_c = tier_c = bio_c = 0
+    try:
+        for cr in conn.execute("SELECT bridge_type FROM corridors WHERE is_active = 1").fetchall():
+            cor_total += 1
+            bt = str(cr["bridge_type"])
+            if bt == "CROSS_BIOME":
+                eco_c += 1
+            elif bt == "BIO_EXCAVATED":
+                bio_c += 1
+            else:
+                tier_c += 1
+    except sqlite3.OperationalError:
+        pass
+    plsm_c = 0
+    try:
+        row_p = conn.execute("SELECT COUNT(*) FROM entities WHERE ext = 'plsm' AND is_dead = 0").fetchone()
+        plsm_c = int(row_p[0]) if row_p else 0
+    except sqlite3.OperationalError:
+        pass
+    return {
+        "discovered_traits_list": sorted(discovered),
+        "discovered_traits_count": len(discovered),
+        "active_corridors": cor_total,
+        "ecotone_bridges": eco_c,
+        "cross_tier_tunnels": tier_c,
+        "bio_excavated_tunnels": bio_c,
+        "plsm_live_count": plsm_c,
+        **v8_stats,
     }
 
 
@@ -189,13 +289,22 @@ def compute_ecology_analytics_from_db(conn: sqlite3.Connection) -> dict[str, Any
         wasteland_cnt=wasteland_cnt,
         max_gen=cell_info["max_gen"],
     )
+    v8_net = _read_v8_corridor_and_hgt_summary(conn, cell_info["emergent_traits"])
     return {
         "shannon": {"h_index": cell_info["shannon_h"], "evenness": cell_info["evenness"], "active_species": cell_info["active_species"]},
         "trophic_pyramid": cell_info["trophic"],
         "dna_complexity": cell_info["dna_complexity"],
         "emergent_traits": cell_info["emergent_traits"],
+        "discovered_traits": v8_net["discovered_traits_list"],
+        "discovered_traits_count": v8_net["discovered_traits_count"],
         "traits_catalog_total": cell_info["traits_catalog_total"],
         "traits_emerged_count": cell_info["traits_emerged_count"],
+        "active_domains_count": cell_info["active_domains_count"],
+        "domains_total": cell_info["domains_total"],
+        "active_synergies": cell_info["active_synergies"],
+        "synergies_catalog": cell_info["synergies_catalog"],
+        "pathways": cell_info["pathways"],
+        "corridors_summary": {k: v for k, v in v8_net.items() if k != "discovered_traits_list"},
         "trait_catalog": get_trait_catalog_public(),
         "vital_rates_100t": {
             "births_net": births_100,

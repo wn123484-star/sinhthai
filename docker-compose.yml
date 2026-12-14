@@ -1,7 +1,7 @@
 services:
   alife-engine:
     build: .
-    image: alife-ecosystem:v7.0
+    image: alife-ecosystem:v8.0
     container_name: alife-engine
     command: ["python", "main.py", "--config", "settings.server.json", "--auto-recover", "--ticks", "0"]
     volumes:
@@ -24,7 +24,7 @@ services:
         max-file: "3"
 
   alife-godeye:
-    image: alife-ecosystem:v7.0
+    image: alife-ecosystem:v8.0
     pull_policy: never
     container_name: alife-godeye
     depends_on:

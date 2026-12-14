@@ -22,6 +22,7 @@ from entities.base_matter import make_matter_record
 from entities.creature import classify_diet_role, compute_dynamic_bmr, create_cell_record, serialize_cell_record
 from environment.biome_manager import TOPO_COST_HORIZONTAL, TOPO_COST_VERTICAL, BiomeManager
 from environment.climate import ClimateManager, ClimateModifiers
+from environment.corridor_manager import CorridorManager
 from environment.spawner import Spawner
 
 
@@ -65,6 +66,7 @@ class SimulationEngine:
         self.ledger = EnergyLedger()
         self.guardian = OSGuardian(settings)
         self.biomes = BiomeManager(settings, self.warden, self.rng)
+        self.corridors = CorridorManager(self.biomes, self.rng)
         self.climate = ClimateManager(settings)
         self.spawner = Spawner(settings, self.warden, self.biomes, self.ledger, self.rng)
 
@@ -167,6 +169,25 @@ class SimulationEngine:
             if self.warden.is_virtual:
                 self.warden.ensure_folder(rec.rel_path)
         self.biomes._folder_seq = max(self.biomes._folder_seq, max_f)
+        self.corridors.sync_sequence_from_cache(self.cache)
+        if "discovered_traits" in meta:
+            try:
+                from core.validator import fast_loads
+                dt = fast_loads(meta["discovered_traits"])
+                if isinstance(dt, list):
+                    self.cache.discovered_traits.update(str(x) for x in dt)
+            except (ValueError, TypeError):
+                pass
+        if "v8_stats" in meta:
+            try:
+                from core.validator import fast_loads
+                st = fast_loads(meta["v8_stats"])
+                if isinstance(st, dict):
+                    self.cache.hgt_transfers_total = int(st.get("hgt_transfers_total", 0))
+                    self.cache.corridor_flux_total = int(st.get("corridor_flux_total", 0))
+                    self.cache.hybrid_births_total = int(st.get("hybrid_births_total", 0))
+            except (ValueError, TypeError):
+                pass
         ghost_ids: list[str] = []
         for ent in list(self.cache.entities.values()):
             if ent.ext == "cell":
@@ -203,11 +224,16 @@ class SimulationEngine:
         self.warden.clear_virtual_or_disk_entities()
         self.db.reset_all_tables()
         stats = self.spawner.genesis(self.cache, tick=0)
+        cor_n = self.corridors.seed_initial_ecotones(self.cache, tick=0) if self.runtime_controls.corridors_enabled else 0
+        for f in list(self.cache.folders.values()):
+            if f.biome == "ECOTONE":
+                for _ in range(3):
+                    self.spawner._spawn_single_matter(self.cache, f, "food", self.settings.physics.default_food_energy, 0, is_init=True, subtype="BIOF")
         self.cache.log_event(
             0,
             "GENESIS",
             "INFO",
-            f"Khởi tạo Vũ trụ mới: {stats['folders']} hang, {stats['cells']} Thủy tổ, {stats['food']} .food",
+            f"Khởi tạo Vũ trụ v8: {stats['folders']} hang, {cor_n} hành lang giao thoa, {stats['cells']} Thủy tổ, {stats['food']} .food",
         )
         self._record_metrics(tick_ms=0, species_count=len({e.species_hash for e in self.cache.entities.values() if e.ext == "cell"}))
         self.cache.pending_meta["tick"] = "0"
@@ -295,6 +321,8 @@ class SimulationEngine:
                 folder_files=f_cur.file_count if f_cur is not None else 50,
                 micro_climate_enabled=self.runtime_controls.micro_climate_enabled,
                 profile=ent.get_trait_profile(),
+                pathway=str(dna.get("pathway", "")),
+                reg_switches=dna.get("reg_switches") if isinstance(dna.get("reg_switches"), dict) else None,
             )
             clim_mult = 1 if (climate.bmr_multiplier > 1 and cold_shield) else climate.bmr_multiplier
             scaled_raw = max(1, (raw_bmr * self.runtime_controls.bmr_scale_pct) // 100)
@@ -407,8 +435,10 @@ class SimulationEngine:
             if self.reproduce_hook is not None and self.reproduce_hook(self, intent, io_ops):
                 return
             self._resolve_default_reproduce(src, io_ops)
-        elif intent.op in ("MOVE_UP", "MOVE_DOWN", "MOVE_SIDE", "FOLLOW_PHEROMONE", "RANDOM_WALK", "SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR"):
+        elif intent.op in ("MOVE_UP", "MOVE_DOWN", "MOVE_SIDE", "FOLLOW_PHEROMONE", "RANDOM_WALK", "SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "CROSS_BRIDGE"):
             self._resolve_move(intent, src, io_ops)
+        elif intent.op == "ABSORB_PLASMID":
+            self._resolve_absorb_plasmid(intent, src, claimed_targets, io_ops)
         elif intent.op == "DIG":
             self._resolve_dig(src, io_ops)
         elif intent.op == "EMIT_PHEROMONE":
@@ -417,6 +447,19 @@ class SimulationEngine:
             self._resolve_share_kin(intent, src, dead_ids)
         elif intent.op == "TEND_FLORA":
             self._resolve_tend_flora(intent, src, io_ops)
+
+    def _resolve_absorb_plasmid(
+        self,
+        intent: ActionIntent,
+        src: EntityRecord,
+        claimed_targets: set[str],
+        io_ops: list[IOOperation],
+    ) -> None:
+        if not self.runtime_controls.hgt_enabled or not intent.dst_id or intent.dst_id in claimed_targets:
+            return
+        from entities.epigenetics_hgt import resolve_absorb_plasmid
+        if resolve_absorb_plasmid(self, src, intent.dst_id, io_ops):
+            claimed_targets.add(intent.dst_id)
 
     def _resolve_share_kin(self, intent: ActionIntent, src: EntityRecord, dead_ids: set[str]) -> None:
         """Pure-integer altruistic energy transfer to starving same-species kin (delta == 0). # [ALIFE-V4-IQ]"""
@@ -520,7 +563,8 @@ class SimulationEngine:
         eff_pct = int(dna.get("efficiency_pct", 55))
         prof = predator.get_trait_profile()
         flex = min(4, prof.omni_flex)
-        vis_bonus = 6 if (int(dna.get("vision", 0)) >= 2 and prof.vision_all > 0) else 0
+        vis_lvl = int(dna.get("vision", 0))
+        vis_bonus = (8 if vis_lvl >= 2 else 0) + (6 if (vis_lvl >= 2 and prof.vision_all > 0) else 0)
         apex_bonus = min(3, prof.apex_meta) * 5 if int(dna.get("max_ap", 1)) >= 4 else 0
         if ".cell" in digest_list and len(digest_list) > 1:
             eff_pct = min(88, eff_pct - 10 + flex * 10 + apex_bonus) if flex >= 2 else max(20, (eff_pct * (42 + flex * 18)) // 100)
@@ -617,11 +661,19 @@ class SimulationEngine:
             self.ledger.record_decay_evap(dung_energy)
             io_ops.append(IOOperation(kind="DELETE", folder=old_folder, filename=old_name))
             return
+        plsm_slice = 0
+        if dung_energy >= 36 and self.runtime_controls.hgt_enabled and self.rng.random() < (0.45 if folder.biome == "ECOTONE" else 0.18):
+            from entities.epigenetics_hgt import try_crystallize_plasmid
+            plsm_slice = try_crystallize_plasmid(self, prey, folder, min(20, dung_energy // 3), io_ops)
+        rem_dung = max(0, dung_energy - plsm_slice)
+        if rem_dung <= 0:
+            io_ops.append(IOOperation(kind="DELETE", folder=old_folder, filename=old_name))
+            return
         dung_rec, raw = make_matter_record(
             self.cache,
             folder,
             ext="dung",
-            energy=dung_energy,
+            energy=rem_dung,
             tick=self.tick,
             physics=self.settings.physics,
             rng=self.rng,
@@ -655,16 +707,23 @@ class SimulationEngine:
         dead_ids.add(cell_id)
         ent.is_dead = 1
         rem = max(0, int(ent.energy))
-        dung_e = (rem * self.settings.physics.dung_decay_pct) // 100
-        lost = rem - dung_e
+        old_folder, old_name = ent.rel_path, ent.filename
+        folder = self.cache.folders.get(ent.folder_id)
+        self.cache.remove_entity(cell_id)
+        # Crystallize .plsm gene-archive spore from complex/ecotone organisms strictly out of rem (delta == 0!) # [ALIFE-V8-HGT]
+        plsm_slice = 0
+        if folder is not None and rem >= 40 and evap_kind != "tamper" and self.runtime_controls.hgt_enabled:
+            prof = ent.get_trait_profile()
+            if (prof.plasmid_yield > 0 or folder.biome == "ECOTONE" or len(ent.get_dna().get("traits") or {}) >= 3) and self.rng.random() < (0.45 if folder.biome == "ECOTONE" else 0.16):
+                from entities.epigenetics_hgt import try_crystallize_plasmid
+                plsm_slice = try_crystallize_plasmid(self, ent, folder, min(26, rem // 4), io_ops)
+        rem_after_plsm = rem - plsm_slice
+        dung_e = (rem_after_plsm * self.settings.physics.dung_decay_pct) // 100
+        lost = rem_after_plsm - dung_e
         if evap_kind == "tamper":
             self.ledger.record_tamper_evap(lost)
         else:
             self.ledger.record_decay_evap(lost)
-
-        old_folder, old_name = ent.rel_path, ent.filename
-        folder = self.cache.folders.get(ent.folder_id)
-        self.cache.remove_entity(cell_id)
         if folder is None or dung_e <= 0:
             if dung_e > 0:
                 self.ledger.record_decay_evap(dung_e)
@@ -781,13 +840,15 @@ class SimulationEngine:
                     best = max(cands, key=lambda f: f.pheromone)
                     if best.pheromone > 0 and best.pheromone >= cur.pheromone:
                         dst_folder = best
-        elif intent.op in ("SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR"):
+        elif intent.op in ("SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "CROSS_BRIDGE"):
             if intent.dst_id and intent.dst_id in self.cache.folders:
                 dst_folder = self.cache.folders[intent.dst_id]
         elif intent.op == "RANDOM_WALK":
             pool = self.biomes.get_children(self.cache, cur.folder_id) + self.biomes.get_siblings(self.cache, cur.folder_id)
             if cur.parent_id and cur.parent_id in self.cache.folders:
                 pool.append(self.cache.folders[cur.parent_id])
+            for cf, _cor in self.cache.get_corridor_neighbors(cur.folder_id):
+                pool.append(cf)
             if pool:
                 dst_folder = self.rng.choice(pool)
             else:
@@ -808,13 +869,20 @@ class SimulationEngine:
         src.pos_x = round(self.rng.uniform(0.15, 0.85), 4)
         src.pos_y = round(self.rng.uniform(0.15, 0.85), 4)
         self.cache.upsert_entity(src)
+        crossed_cor = None
+        for nf, cor in self.cache.get_corridor_neighbors(cur.folder_id):
+            if nf.folder_id == dst_folder.folder_id:
+                crossed_cor = cor
+                self.corridors.record_traversal(self.cache, cor, cell_affinity=src.get_trait_profile().corridor_affinity)
+                break
         self.cache.push_fx({
-            "type": "MIGRATE",
+            "type": "BRIDGE_MIGRATE" if crossed_cor is not None else "MIGRATE",
             "tick": self.tick,
             "src_folder": cur.folder_id,
             "dst_folder": dst_folder.folder_id,
             "src_id": src.entity_id,
             "species_hash": src.species_hash,
+            "corridor_id": crossed_cor.corridor_id if crossed_cor is not None else "",
         })
         io_ops.append(
             IOOperation(
@@ -881,7 +949,17 @@ class SimulationEngine:
                 })
             return
         max_caves = max(24, min(160, int(self.runtime_controls.max_caves_override)))
-        max_children = 4 if src.get_trait_profile().dig_bonus > 0 else 3
+        prof = src.get_trait_profile()
+        max_children = 4 if prof.dig_bonus > 0 else 3
+        # Bio-excavated cross-tunnel: deep burrowing pioneers can breach across to another biome/tier! # [ALIFE-V8-ECOTONE]
+        if (
+            self.runtime_controls.corridors_enabled
+            and cur.level >= 2
+            and (prof.dig_bonus >= 1 or prof.corridor_affinity >= 1)
+            and self.rng.random() < (0.14 if cur.level >= 3 else 0.06)
+        ):
+            if self.corridors.try_bio_excavate_cross_tunnel(self.cache, cur, src.species_hash, self.tick) is not None:
+                return
         if len(self.cache.folders) >= max_caves or len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
             self._excavate_subterranean_mineral(src, cur, io_ops)
             return
@@ -1056,7 +1134,7 @@ class SimulationEngine:
     def _expire_short_ttl(self, exts: tuple[str, ...]) -> int:
         removed = 0
         phys = self.settings.physics
-        ttl_defaults = {"food": phys.ttl_food, "dung": phys.ttl_dung, "pher": phys.ttl_pher, "virx": phys.ttl_virx}
+        ttl_defaults = {"food": phys.ttl_food, "dung": phys.ttl_dung, "pher": phys.ttl_pher, "virx": phys.ttl_virx, "plsm": 120}
         if exts == ("pher",):
             if not self.cache.pher_ids:
                 return 0
@@ -1153,16 +1231,30 @@ class SimulationEngine:
 
     def _run_maintenance(self, status: GuardianStatus) -> None:
         m = self.settings.maintenance
-        # Short-lived .pher evaporates every tick; .food, .dung, .virx evaporate continuously every 5 ticks
+        # Short-lived .pher evaporates every tick; .food, .dung, .virx, .plsm evaporate continuously every 5 ticks
         self._expire_short_ttl(("pher",))
         if self.tick > 0 and self.tick % 5 == 0:
-            self._expire_short_ttl(("food", "dung", "virx"))
+            self._expire_short_ttl(("food", "dung", "virx", "plsm"))
         if self.tick > 0 and self.tick % 20 == 0:
             self.biomes.rescue_stranded_entities(self.cache, self.tick, serialize_cell_record)
+            self.corridors.maintain_corridors(self.cache, self.tick, enabled=self.runtime_controls.corridors_enabled)
+            for eid in list(self.cache.live_cell_ids):
+                c_ent = self.cache.entities.get(eid)
+                if c_ent is not None and not c_ent.is_dead:
+                    tr = c_ent.get_dna().get("traits")
+                    if tr:
+                        self.cache.discovered_traits.update(tr.keys())
+            self.cache.pending_meta["discovered_traits"] = fast_dumps(sorted(self.cache.discovered_traits)).decode("utf-8")
+            self.cache.pending_meta["v8_stats"] = fast_dumps({
+                "hgt_transfers_total": self.cache.hgt_transfers_total,
+                "corridor_flux_total": self.cache.corridor_flux_total,
+                "hybrid_births_total": self.cache.hybrid_births_total,
+                "discovered_traits_count": len(self.cache.discovered_traits),
+            }).decode("utf-8")
         self.warden.expire_buffers(self.tick)
 
         if self.tick > 0 and self.tick % m.audit_interval == 0:
-            self._expire_short_ttl(("food", "dung", "virx"))
+            self._expire_short_ttl(("food", "dung", "virx", "plsm"))
             self._run_tamper_audit_5pct()
             self._run_inert_erosion()
             self.biomes.reclaim_abandoned_caves(self.cache, self.tick)
@@ -1178,7 +1270,7 @@ class SimulationEngine:
                 self.db.compact_history(self.tick)
 
         if self.tick > 0 and self.tick % m.evaporate_prune_interval == 0:
-            self._expire_short_ttl(("food", "dung", "virx"))
+            self._expire_short_ttl(("food", "dung", "virx", "plsm"))
             # Purge any remaining 0-durability inert waste at 1000-tick cleanup
             for ent in [e for e in self.cache.entities.values() if e.is_inert and e.durability <= 0]:
                 if ent.trapped_energy > 0:
@@ -1273,6 +1365,7 @@ class SimulationEngine:
         self.extinction_logged = False
         self._queue_seq = 0
         self.biomes._folder_seq = 0
+        self.corridors._cor_seq = 0
         self.biomes.protected_folder_ids.clear()
         self.guardian.forced_ice_age = False
         self.guardian.ice_age_active = False
@@ -1292,6 +1385,12 @@ class SimulationEngine:
             custom_dnas=custom_dnas or None,
             seed_count=int(seed_count) if seed_count else None,
         )
+        if self.runtime_controls.corridors_enabled:
+            self.corridors.seed_initial_ecotones(self.cache, tick=0)
+            for f in list(self.cache.folders.values()):
+                if f.biome == "ECOTONE":
+                    for _ in range(3):
+                        self.spawner._spawn_single_matter(self.cache, f, "food", self.settings.physics.default_food_energy, 0, is_init=True, subtype="BIOF")
         if any(getattr(h, "__name__", "") == "step_biosphere" for h in self.maintenance_hooks):
             from entities.biosphere import seed_initial_flora
             seed_initial_flora(self, tick=0)
@@ -1381,12 +1480,35 @@ class SimulationEngine:
             self.runtime_controls.max_caves_override = max(24, min(160, int(payload["max_caves_override"])))
         if "micro_climate_enabled" in payload:
             self.runtime_controls.micro_climate_enabled = bool(payload["micro_climate_enabled"])
+        if "corridors_enabled" in payload:
+            self.runtime_controls.corridors_enabled = bool(payload["corridors_enabled"])
+        if "hgt_enabled" in payload:
+            self.runtime_controls.hgt_enabled = bool(payload["hgt_enabled"])
         if "auto_reseed_on_extinction" in payload:
             self.runtime_controls.auto_reseed_on_extinction = bool(payload["auto_reseed_on_extinction"])
         if payload.get("climate_override"):
             self._cmd_set_climate({"season": payload["climate_override"], "duration": int(payload.get("duration", 200))})
         self._persist_runtime_controls(flush_now=self.paused)
-        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật và lưu bền vững thiết lập môi trường v7")
+        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật và lưu bền vững thiết lập môi trường v8")
+
+    def _cmd_open_ecotone_bridge(self, payload: dict[str, Any]) -> None:
+        cor = self.corridors.open_ecotone_bridge(
+            self.cache, self.tick, src_fid=payload.get("src_folder_id"), dst_fid=payload.get("dst_folder_id")
+        )
+        if cor is not None and cor.ecotone_folder_id in self.cache.folders:
+            eco_f = self.cache.folders[cor.ecotone_folder_id]
+            for _ in range(3):
+                self.spawner._spawn_single_matter(self.cache, eco_f, "food", self.settings.physics.default_food_energy, self.tick, is_init=False, subtype="BIOF")
+
+    def _cmd_open_cross_tier_tunnel(self, payload: dict[str, Any]) -> None:
+        self.corridors.open_cross_tier_tunnel(
+            self.cache, self.tick, src_fid=payload.get("src_folder_id"), dst_fid=payload.get("dst_folder_id"), creator="GOD_HAND"
+        )
+
+    def _cmd_release_plasmid_wave(self, payload: dict[str, Any]) -> None:
+        from entities.epigenetics_hgt import spawn_plasmid_wave
+        n = spawn_plasmid_wave(self, count=int(payload.get("count", 14)))
+        self.cache.log_event(self.tick, "HGT", "INFO", f"Phát tán làn sóng Plasmid di truyền +{n} bào tử .plsm (ΔE=0)")
 
     def _cmd_cambrian_burst(self, payload: dict[str, Any]) -> None:
         """Spawn diverse mutant radiation across all 4 guilds (Cambrian Explosion, delta == 0). # [ALIFE-V7-ENV]"""
@@ -1496,6 +1618,9 @@ class SimulationEngine:
             "CAMBRIAN_BURST": self._cmd_cambrian_burst,
             "PLANT_FLORA_WAVE": self._cmd_plant_flora_wave,
             "RELEASE_VIRUS_WAVE": self._cmd_release_virus_wave,
+            "OPEN_ECOTONE_BRIDGE": self._cmd_open_ecotone_bridge,
+            "OPEN_CROSS_TIER_TUNNEL": self._cmd_open_cross_tier_tunnel,
+            "RELEASE_PLASMID_WAVE": self._cmd_release_plasmid_wave,
             "RESET_ENV_DEFAULTS": self._cmd_reset_env_defaults,
             "TRIGGER_SELF_TEST": lambda _p: self.governor.start_self_test(self) if self.governor else None,
             "INJECT_MUTANT_BRANCH": lambda p: self.governor.inject_random_branch(

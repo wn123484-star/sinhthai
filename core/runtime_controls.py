@@ -1,4 +1,4 @@
-"""Persistent Runtime & Environment Controls (Speed 1x/5x/20x/50x, BMR, Food, Virus, Climate). # [ALIFE-V7-CTRL]"""
+"""Persistent Runtime & Environment Controls (Speed, BMR, Food, Virus, Climate, Corridors, HGT). # [ALIFE-V8-CTRL]"""
 
 from __future__ import annotations
 
@@ -7,6 +7,22 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+
+def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_opt_int(val: Any, lo: int, hi: int) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass
@@ -22,6 +38,8 @@ class RuntimeControls:
     climate_cycle_override: int | None = None
     max_caves_override: int = 128
     micro_climate_enabled: bool = True
+    corridors_enabled: bool = True
+    hgt_enabled: bool = True
     auto_reseed_on_extinction: bool = False
     climate_override: str = ""
     climate_until_tick: int = 0
@@ -38,32 +56,28 @@ class RuntimeControls:
     def from_dict(cls, data: dict[str, Any] | None) -> "RuntimeControls":
         if not isinstance(data, dict):
             return cls()
-        tr = data.get("tick_rate_ms")
-        mr = data.get("mutation_rate_pct")
-        fs = data.get("food_spawn_per_biome")
-        fe = data.get("food_energy_override")
-        vi = data.get("virx_interval_override")
-        cc = data.get("climate_cycle_override")
         return cls(
             is_paused=bool(data.get("is_paused", False)),
-            speed_multiplier=max(1, min(50, int(data.get("speed_multiplier", 1) or 1))),
-            tick_rate_ms=max(0, min(2000, int(tr))) if tr is not None else None,
-            mutation_rate_pct=max(1, min(40, int(mr))) if mr is not None else None,
-            food_spawn_per_biome=max(0, min(25, int(fs))) if fs is not None else None,
-            food_energy_override=max(50, min(350, int(fe))) if fe is not None else None,
-            bmr_scale_pct=max(50, min(300, int(data.get("bmr_scale_pct", 100) or 100))),
-            virx_interval_override=max(0, min(500, int(vi))) if vi is not None else None,
-            climate_cycle_override=max(60, min(800, int(cc))) if cc is not None else None,
-            max_caves_override=max(24, min(160, int(data.get("max_caves_override", 128) or 128))),
+            speed_multiplier=_safe_int(data.get("speed_multiplier", 1), 1, 1, 50),
+            tick_rate_ms=_safe_opt_int(data.get("tick_rate_ms"), 0, 2000),
+            mutation_rate_pct=_safe_opt_int(data.get("mutation_rate_pct"), 1, 40),
+            food_spawn_per_biome=_safe_opt_int(data.get("food_spawn_per_biome"), 0, 25),
+            food_energy_override=_safe_opt_int(data.get("food_energy_override"), 50, 350),
+            bmr_scale_pct=_safe_int(data.get("bmr_scale_pct", 100), 100, 50, 300),
+            virx_interval_override=_safe_opt_int(data.get("virx_interval_override"), 0, 500),
+            climate_cycle_override=_safe_opt_int(data.get("climate_cycle_override"), 60, 800),
+            max_caves_override=_safe_int(data.get("max_caves_override", 128), 128, 24, 160),
             micro_climate_enabled=bool(data.get("micro_climate_enabled", True)),
+            corridors_enabled=bool(data.get("corridors_enabled", True)),
+            hgt_enabled=bool(data.get("hgt_enabled", True)),
             auto_reseed_on_extinction=bool(data.get("auto_reseed_on_extinction", False)),
             climate_override=str(data.get("climate_override") or ""),
-            climate_until_tick=max(0, int(data.get("climate_until_tick", 0) or 0)),
+            climate_until_tick=_safe_int(data.get("climate_until_tick", 0), 0, 0, 10**9),
             forced_ice_age=bool(data.get("forced_ice_age", False)),
             user_locked_speed=bool(data.get("user_locked_speed", False)),
             user_locked_mutation=bool(data.get("user_locked_mutation", False)),
             user_locked_food=bool(data.get("user_locked_food", False)),
-            updated_tick=max(0, int(data.get("updated_tick", 0) or 0)),
+            updated_tick=_safe_int(data.get("updated_tick", 0), 0, 0, 10**9),
         )
 
 

@@ -166,6 +166,7 @@ class GodEyeQueries:
         latest_dict["myco_count"] = live_by_ext.get("myco", 0)
         latest_dict["vent_count"] = live_by_ext.get("vent", 0)
         latest_dict["seed_count"] = live_by_ext.get("seed", 0)
+        latest_dict["plsm_count"] = live_by_ext.get("plsm", 0)
         latest_dict["virx_count"] = live_by_ext.get("virx", 0)
         latest_dict["inert_count"] = live_inert
         latest_dict["species_count"] = len(live_hashes)
@@ -184,6 +185,10 @@ class GodEyeQueries:
         latest_dict["ice_age_trigger_files"] = ice_cap
 
         folders = [dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY level ASC, folder_id ASC").fetchall()]
+        try:
+            corridors = [dict(r) for r in conn.execute("SELECT * FROM corridors WHERE is_active = 1 ORDER BY corridor_id ASC").fetchall()]
+        except sqlite3.OperationalError:
+            corridors = []
         wastelands = sum(1 for f in folders if f.get("wasteland"))
         total_files = live_total
         alerts: list[dict[str, str]] = []
@@ -198,7 +203,7 @@ class GodEyeQueries:
             alerts.append({"level": "WARNING", "code": "CLIMATE", "message": f"Khí hậu khắc nghiệt: {season_vi}"})
         if wastelands > 0:
             alerts.append({"level": "INFO", "code": "WASTELAND", "message": f"{wastelands} sinh cảnh đang ở trạng thái Vùng Đất Chết"})
-        res = {"metrics": latest_dict, "folders": folders, "alerts": alerts}
+        res = {"metrics": latest_dict, "folders": folders, "corridors": corridors, "alerts": alerts}
         self._state_cache_dv = dv
         self._state_cache_dict = res
         return res
@@ -322,10 +327,11 @@ class GodEyeQueries:
         raw_cur.row_factory = None
         entities = raw_cur.execute(sql_ent, params).fetchall()
         frame = {
-            "version": "7.0.0-alife",
+            "version": "8.0.0-alife",
             "controls": controls,
             "metrics": summary["metrics"],
             "folders": summary["folders"],
+            "corridors": summary.get("corridors", []),
             "alerts": summary["alerts"],
             "species_palette": palette,
             "recent_fx": fx_list,
@@ -372,11 +378,31 @@ class GodEyeQueries:
         if data.get("species_hash"):
             sp_row = conn.execute("SELECT * FROM species_registry WHERE species_hash = ?", (data["species_hash"],)).fetchone()
             sp_info = dict(sp_row) if sp_row else None
+        from entities.creature import compute_cognitive_iq, compute_genome_complexity, normalize_pathway, normalize_ploidy, normalize_reg_switches
+        from entities.traits_catalog import METABOLIC_PATHWAY_VI, SYNERGY_MAP, aggregate_trait_effects
+        genome_info = {}
+        if data.get("ext") == "cell" and isinstance(dna, dict):
+            prof = aggregate_trait_effects(dna.get("traits"))
+            pw = normalize_pathway(dna.get("pathway"))
+            genome_info = {
+                "gci": compute_genome_complexity(dna, profile=prof),
+                "iq": compute_cognitive_iq(dna, profile=prof),
+                "ploidy": normalize_ploidy(dna.get("ploidy", 1)),
+                "pathway": pw,
+                "pathway_vi": METABOLIC_PATHWAY_VI.get(pw, "Chuyển hóa cơ bản"),
+                "reg_switches": normalize_reg_switches(dna.get("reg_switches")),
+                "domain_diversity": prof.domain_diversity,
+                "active_synergies": [
+                    {"id": sid, "name_vi": SYNERGY_MAP[sid].name_vi, "desc_vi": SYNERGY_MAP[sid].desc_vi}
+                    for sid in prof.active_synergies if sid in SYNERGY_MAP
+                ],
+            }
         result = {
             "entity": data,
             "dna": dna,
+            "genome": genome_info,
             "morphology": morph,
-            "svg": render_morphology_svg(dna, species_hash=data.get("species_hash", ""), size=128) if dna else "",
+            "svg": render_morphology_svg(dna, species_hash=data.get("species_hash", ""), size=128) if dna and data.get("ext") == "cell" else "",
             "species": sp_info,
             "siblings": siblings,
         }
@@ -398,7 +424,7 @@ class GodEyeQueries:
             "FROM entities WHERE folder_id = ? AND is_dead = 0 GROUP BY ext, is_inert",
             (folder_id,),
         ).fetchall()
-        breakdown: dict[str, int] = {"cell": 0, "food": 0, "dung": 0, "virx": 0, "pher": 0, "inert": 0}
+        breakdown: dict[str, int] = {"cell": 0, "food": 0, "dung": 0, "virx": 0, "pher": 0, "plsm": 0, "inert": 0}
         total_energy = 0
         for br in breakdown_rows:
             total_energy += int(br["sum_e"] or 0)
@@ -406,6 +432,16 @@ class GodEyeQueries:
                 breakdown["inert"] += int(br["cnt"])
             else:
                 breakdown[br["ext"]] = breakdown.get(br["ext"], 0) + int(br["cnt"])
+        try:
+            cor_links = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM corridors WHERE is_active = 1 AND (src_folder_id = ? OR dst_folder_id = ? OR ecotone_folder_id = ?)",
+                    (folder_id, folder_id, folder_id),
+                ).fetchall()
+            ]
+        except sqlite3.OperationalError:
+            cor_links = []
         sample_cells = [
             dict(r)
             for r in conn.execute(
@@ -414,7 +450,15 @@ class GodEyeQueries:
                 (folder_id,),
             ).fetchall()
         ]
-        return {"folder": folder, "children": children, "breakdown": breakdown, "total_energy": total_energy, "entities": sample_cells}
+        return {"folder": folder, "children": children, "corridors": cor_links, "breakdown": breakdown, "total_energy": total_energy, "entities": sample_cells}
+
+    def get_corridors(self) -> list[dict[str, Any]]:
+        """List all active Ecotone & Cross-Tier ecological bridges Read-Only. # [ALIFE-V8-ECOTONE]"""
+        conn = self._conn()
+        try:
+            return [dict(r) for r in conn.execute("SELECT * FROM corridors WHERE is_active = 1 ORDER BY flux_count DESC, corridor_id ASC").fetchall()]
+        except sqlite3.OperationalError:
+            return []
 
     def get_metrics_history(self, *, limit: int = 300) -> list[dict[str, Any]]:
         conn = self._conn()

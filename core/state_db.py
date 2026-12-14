@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS event_timeline (
     title TEXT NOT NULL,
     detail_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS corridors (
+    corridor_id TEXT PRIMARY KEY,
+    src_folder_id TEXT NOT NULL,
+    dst_folder_id TEXT NOT NULL,
+    ecotone_folder_id TEXT NOT NULL DEFAULT '',
+    bridge_type TEXT NOT NULL,
+    biome_mix TEXT NOT NULL DEFAULT '',
+    stability INTEGER NOT NULL DEFAULT 100,
+    flux_count INTEGER NOT NULL DEFAULT 0,
+    created_tick INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_corridors_active ON corridors(is_active, src_folder_id, dst_folder_id);
 CREATE INDEX IF NOT EXISTS idx_events_tick ON event_timeline(tick DESC);
 CREATE INDEX IF NOT EXISTS idx_entities_folder ON entities(folder_id);
 CREATE INDEX IF NOT EXISTS idx_entities_dead ON entities(is_dead, entity_id, ext, folder_id, energy, is_inert, species_hash, pos_x, pos_y);
@@ -144,6 +157,22 @@ CREATE INDEX IF NOT EXISTS idx_entities_species ON entities(species_hash);
 CREATE INDEX IF NOT EXISTS idx_species_last ON species_registry(last_seen_tick);
 CREATE INDEX IF NOT EXISTS idx_god_status ON god_commands(status);
 """
+
+
+@dataclass
+class CorridorRecord:
+    """Directed/undirected cross-biome Ecotone or cross-tier ecological bridge. # [ALIFE-V8-ECOTONE]"""
+
+    corridor_id: str
+    src_folder_id: str
+    dst_folder_id: str
+    ecotone_folder_id: str = ""
+    bridge_type: str = "CROSS_BIOME"  # CROSS_BIOME | CROSS_TIER | BIO_EXCAVATED
+    biome_mix: str = ""
+    stability: int = 100
+    flux_count: int = 0
+    created_tick: int = 0
+    is_active: int = 1
 
 
 @dataclass
@@ -234,13 +263,23 @@ class WorldMemoryCache:
     def __init__(self) -> None:
         self.folders: dict[str, FolderRecord] = {}
         self.folder_by_path: dict[str, str] = {}
+        self.children_by_parent: dict[str | None, set[str]] = {}
         self.entities: dict[str, EntityRecord] = {}
         self.entity_folder: dict[str, str] = {}
         self.folder_entities: dict[str, set[str]] = {}
         self.live_cell_ids: set[str] = set()
         self.pher_ids: set[str] = set()
         self.virx_ids: set[str] = set()
+        self.plsm_ids: set[str] = set()
         self.inert_ids: set[str] = set()
+        self.corridors: dict[str, CorridorRecord] = {}
+        self.corridor_adj: dict[str, list[tuple[str, str]]] = {}
+        self.dirty_corridors: set[str] = set()
+        self.deleted_corridors: set[str] = set()
+        self.discovered_traits: set[str] = set()
+        self.hgt_transfers_total: int = 0
+        self.corridor_flux_total: int = 0
+        self.hybrid_births_total: int = 0
         self.species: dict[str, dict[str, Any]] = {}
         self.species_parent_links: dict[str, str] = {}
         self.dirty_folders: set[str] = set()
@@ -273,10 +312,16 @@ class WorldMemoryCache:
 
     def upsert_folder(self, folder: FolderRecord) -> None:
         old = self.folders.get(folder.folder_id)
-        if old is not None and old.rel_path != folder.rel_path:
-            self.folder_by_path.pop(old.rel_path, None)
+        if old is not None:
+            if old.rel_path != folder.rel_path:
+                self.folder_by_path.pop(old.rel_path, None)
+            if old.parent_id != folder.parent_id:
+                pset = self.children_by_parent.get(old.parent_id)
+                if pset is not None:
+                    pset.discard(folder.folder_id)
         self.folders[folder.folder_id] = folder
         self.folder_by_path[folder.rel_path] = folder.folder_id
+        self.children_by_parent.setdefault(folder.parent_id, set()).add(folder.folder_id)
         self.folder_entities.setdefault(folder.folder_id, set())
         self.dirty_folders.add(folder.folder_id)
         self.deleted_folders.discard(folder.folder_id)
@@ -285,9 +330,59 @@ class WorldMemoryCache:
         rec = self.folders.pop(folder_id, None)
         if rec is not None:
             self.folder_by_path.pop(rec.rel_path, None)
+            pset = self.children_by_parent.get(rec.parent_id)
+            if pset is not None:
+                pset.discard(folder_id)
+        self.children_by_parent.pop(folder_id, None)
         self.folder_entities.pop(folder_id, None)
         self.dirty_folders.discard(folder_id)
         self.deleted_folders.add(folder_id)
+        for cid, cor in list(self.corridors.items()):
+            if folder_id in (cor.src_folder_id, cor.dst_folder_id, cor.ecotone_folder_id):
+                self.remove_corridor(cid)
+
+    def _rebuild_corridor_adj(self) -> None:
+        adj: dict[str, list[tuple[str, str]]] = {}
+        for cid, cor in self.corridors.items():
+            if not cor.is_active:
+                continue
+            pairs: tuple[tuple[str, str], ...] = (
+                ((cor.src_folder_id, cor.ecotone_folder_id), (cor.ecotone_folder_id, cor.dst_folder_id))
+                if cor.ecotone_folder_id
+                else ((cor.src_folder_id, cor.dst_folder_id),)
+            )
+            for a, b in pairs:
+                if a and b and a != b:
+                    adj.setdefault(a, []).append((b, cid))
+                    adj.setdefault(b, []).append((a, cid))
+        self.corridor_adj = adj
+
+    def upsert_corridor(self, corridor: CorridorRecord, *, rebuild_index: bool = True) -> None:
+        is_new = corridor.corridor_id not in self.corridors
+        self.corridors[corridor.corridor_id] = corridor
+        self.dirty_corridors.add(corridor.corridor_id)
+        self.deleted_corridors.discard(corridor.corridor_id)
+        if rebuild_index and is_new:
+            self._rebuild_corridor_adj()
+
+    def remove_corridor(self, corridor_id: str) -> None:
+        if self.corridors.pop(corridor_id, None) is not None:
+            self._rebuild_corridor_adj()
+        self.dirty_corridors.discard(corridor_id)
+        self.deleted_corridors.add(corridor_id)
+
+    def get_corridor_neighbors(self, folder_id: str) -> list[tuple[FolderRecord, CorridorRecord]]:
+        """O(degree) lookup of adjacent folders reachable across active Ecotone/Cross-Tier corridors. # [ALIFE-V8-ECOTONE]"""
+        edges = self.corridor_adj.get(folder_id)
+        if not edges:
+            return []
+        out: list[tuple[FolderRecord, CorridorRecord]] = []
+        seen: set[str] = set()
+        for nid, cid in edges:
+            if nid not in seen and nid in self.folders and cid in self.corridors:
+                seen.add(nid)
+                out.append((self.folders[nid], self.corridors[cid]))
+        return out
 
     def upsert_entity(self, ent: EntityRecord) -> None:
         old = self.entities.get(ent.entity_id)
@@ -328,6 +423,10 @@ class WorldMemoryCache:
             self.virx_ids.add(eid)
         else:
             self.virx_ids.discard(eid)
+        if ent.ext == "plsm":
+            self.plsm_ids.add(eid)
+        else:
+            self.plsm_ids.discard(eid)
         if ent.is_inert:
             self.inert_ids.add(eid)
         else:
@@ -346,6 +445,7 @@ class WorldMemoryCache:
         self.live_cell_ids.discard(entity_id)
         self.pher_ids.discard(entity_id)
         self.virx_ids.discard(entity_id)
+        self.plsm_ids.discard(entity_id)
         self.inert_ids.discard(entity_id)
         self.dirty_entities.discard(entity_id)
         self.deleted_entities.add(entity_id)
@@ -415,7 +515,7 @@ class StateDB:
         cur = self.conn.cursor()
         try:
             cur.execute("BEGIN IMMEDIATE;")
-            for tbl in ("entities", "folders", "metrics_history", "species_registry", "fossils", "elite_hall", "simulation_meta", "event_timeline"):
+            for tbl in ("entities", "folders", "corridors", "metrics_history", "species_registry", "fossils", "elite_hall", "simulation_meta", "event_timeline"):
                 cur.execute(f"DELETE FROM {tbl}")
             self.conn.commit()
         except Exception:
@@ -426,9 +526,11 @@ class StateDB:
         """Purge any orphan/ghost rows in SQLite folders & entities not present in live WorldMemoryCache. # [ALIFE-V3-SYNC]"""
         db_fids = {str(r[0]) for r in self.conn.execute("SELECT folder_id FROM folders").fetchall()}
         db_eids = {str(r[0]) for r in self.conn.execute("SELECT entity_id FROM entities").fetchall()}
+        db_cids = {str(r[0]) for r in self.conn.execute("SELECT corridor_id FROM corridors").fetchall()}
         stale_fids = [(fid,) for fid in (db_fids - set(cache.folders.keys()))]
         stale_eids = [(eid,) for eid in (db_eids - set(cache.entities.keys()))]
-        if not stale_fids and not stale_eids:
+        stale_cids = [(cid,) for cid in (db_cids - set(cache.corridors.keys()))]
+        if not stale_fids and not stale_eids and not stale_cids:
             return 0, 0
         cur = self.conn.cursor()
         try:
@@ -437,6 +539,8 @@ class StateDB:
                 cur.executemany("DELETE FROM entities WHERE entity_id = ?", stale_eids)
             if stale_fids:
                 cur.executemany("DELETE FROM folders WHERE folder_id = ?", stale_fids)
+            if stale_cids:
+                cur.executemany("DELETE FROM corridors WHERE corridor_id = ?", stale_cids)
             self.conn.commit()
         except Exception:
             self.conn.rollback()
@@ -609,6 +713,18 @@ class StateDB:
                     """,
                     [self._folder_tuple(cache.folders[fid]) for fid in cache.dirty_folders if fid in cache.folders],
                 )
+            if cache.deleted_corridors:
+                cur.executemany("DELETE FROM corridors WHERE corridor_id = ?", [(cid,) for cid in cache.deleted_corridors])
+            if cache.dirty_corridors:
+                cur.executemany(
+                    """
+                    INSERT OR REPLACE INTO corridors (
+                        corridor_id, src_folder_id, dst_folder_id, ecotone_folder_id,
+                        bridge_type, biome_mix, stability, flux_count, created_tick, is_active
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [self._corridor_tuple(cache.corridors[cid]) for cid in cache.dirty_corridors if cid in cache.corridors],
+                )
             self._flush_species_fossils_elites(cur, cache)
             if cache.pending_metrics:
                 cur.executemany(
@@ -639,6 +755,8 @@ class StateDB:
         cache.dirty_entities.clear()
         cache.deleted_folders.clear()
         cache.dirty_folders.clear()
+        cache.deleted_corridors.clear()
+        cache.dirty_corridors.clear()
         cache.dirty_species.clear()
         cache.pending_fossils.clear()
         cache.pending_elites.clear()
@@ -663,6 +781,14 @@ class StateDB:
             f.folder_id, f.parent_id, f.rel_path, int(f.level), f.biome,
             int(f.pheromone), int(f.buffer_until_tick), int(f.file_count), int(f.wasteland),
             int(f.created_tick), str(f.dug_by_species),
+        )
+
+    @staticmethod
+    def _corridor_tuple(c: CorridorRecord) -> tuple[Any, ...]:
+        return (
+            c.corridor_id, c.src_folder_id, c.dst_folder_id, c.ecotone_folder_id,
+            c.bridge_type, c.biome_mix, int(c.stability), int(c.flux_count),
+            int(c.created_tick), int(c.is_active),
         )
 
     @staticmethod
@@ -694,6 +820,7 @@ class StateDB:
             )
             cache.folders[rec.folder_id] = rec
             cache.folder_by_path[rec.rel_path] = rec.folder_id
+            cache.children_by_parent.setdefault(rec.parent_id, set()).add(rec.folder_id)
             cache.folder_entities.setdefault(rec.folder_id, set())
 
         max_seq = 0
@@ -739,6 +866,27 @@ class StateDB:
         for row in self.conn.execute("SELECT * FROM species_registry"):
             cache.species[row["species_hash"]] = dict(row)
 
+        try:
+            for row in self.conn.execute("SELECT * FROM corridors"):
+                cor = CorridorRecord(
+                    corridor_id=row["corridor_id"],
+                    src_folder_id=row["src_folder_id"],
+                    dst_folder_id=row["dst_folder_id"],
+                    ecotone_folder_id=row["ecotone_folder_id"] or "",
+                    bridge_type=row["bridge_type"],
+                    biome_mix=row["biome_mix"] or "",
+                    stability=int(row["stability"]),
+                    flux_count=int(row["flux_count"]),
+                    created_tick=int(row["created_tick"]),
+                    is_active=int(row["is_active"]),
+                )
+                if cor.src_folder_id in cache.folders and cor.dst_folder_id in cache.folders:
+                    if not cor.ecotone_folder_id or cor.ecotone_folder_id in cache.folders:
+                        cache.corridors[cor.corridor_id] = cor
+            cache._rebuild_corridor_adj()
+        except sqlite3.OperationalError:
+            pass
+
         cache.set_id_sequence(max_seq)
         return {row["meta_key"]: row["meta_value"] for row in self.conn.execute("SELECT meta_key, meta_value FROM simulation_meta")}
 
@@ -746,7 +894,16 @@ class StateDB:
         rows = self.conn.execute(
             "SELECT cmd_id, command, payload_json FROM god_commands WHERE status = 'PENDING' ORDER BY cmd_id ASC"
         ).fetchall()
-        return [{"cmd_id": int(r["cmd_id"]), "command": r["command"], "payload": json.loads(r["payload_json"])} for r in rows]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                payload = json.loads(r["payload_json"]) if r["payload_json"] else {}
+                if not isinstance(payload, dict):
+                    payload = {}
+            except ValueError:
+                payload = {}
+            out.append({"cmd_id": int(r["cmd_id"]), "command": str(r["command"]), "payload": payload})
+        return out
 
     def mark_god_commands_done(self, cmd_ids: list[int], tick: int) -> None:
         if not cmd_ids:

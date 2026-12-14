@@ -10,10 +10,10 @@
   };
 
   const ROLE_VI = {
-    herbivore: "Ăn cỏ",
+    herbivore: "Ăn thực vật",
     predator: "Ăn thịt",
-    scavenger: "Dọn xác",
-    waste_eater: "Lọc cơ chất",
+    scavenger: "Hoại sinh",
+    waste_eater: "Hóa dưỡng khoáng",
   };
 
   const ROLE_COLOR = {
@@ -30,6 +30,7 @@
     HANG: "Hang Động",
     DAM: "Đầm Lầy",
     TUYET: "Băng Tuyết",
+    ECOTONE: "Vùng Giao Thoa (Ecotone)",
   };
 
   let _traitsCatalogCache = null;
@@ -119,6 +120,7 @@
     getTraitInfo,
     getTraitsCatalogCached: () => _traitsCatalogCache,
     getControls: () => reqJson("/api/controls"),
+    getCorridors: () => reqJson("/api/corridors"),
     getUniverse: (limit) => reqJson(`/api/universe?limit=${limit || 4500}`),
     getCreature: (id) => reqJson(`/api/creature/${encodeURIComponent(id)}`),
     getFolder: (id) => reqJson(`/api/folder/${encodeURIComponent(id)}`),

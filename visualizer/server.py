@@ -35,6 +35,9 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "CAMBRIAN_BURST",
     "PLANT_FLORA_WAVE",
     "RELEASE_VIRUS_WAVE",
+    "OPEN_ECOTONE_BRIDGE",
+    "OPEN_CROSS_TIER_TUNNEL",
+    "RELEASE_PLASMID_WAVE",
     "RESET_ENV_DEFAULTS",
     "TRIGGER_SELF_TEST",
     "INJECT_MUTANT_BRANCH",
@@ -67,7 +70,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "7.0.0-alife",
+            "version": "8.0.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }
@@ -92,12 +95,12 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
 
     @app.get("/api/controls")
     def api_controls() -> dict[str, Any]:
-        return {"version": "7.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
+        return {"version": "8.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
 
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:
         st = _safe_query(queries.get_state_summary)
-        st["version"] = "7.0.0-alife"
+        st["version"] = "8.0.0-alife"
         st["controls"] = _safe_query(queries.get_runtime_controls)
         return st
 
@@ -199,11 +202,21 @@ def _register_v2_routes(app: FastAPI, queries: GodEyeQueries) -> None:
     def api_events(limit: int = Query(80, ge=5, le=400), category: str = Query("")) -> dict[str, Any]:
         return {"items": _safe_query(lambda: queries.get_events(limit=limit, category=category))}
 
+    @app.get("/api/corridors")
+    def api_corridors() -> dict[str, Any]:
+        items = _safe_query(queries.get_corridors)
+        return {"total": len(items), "items": items}
+
     @app.get("/api/traits-catalog")
     def api_traits_catalog() -> dict[str, Any]:
-        from entities.traits_catalog import TRAIT_FAMILIES_VI, get_trait_catalog_public
+        from entities.traits_catalog import TRAIT_FAMILIES_VI, get_gene_synergies_public, get_trait_catalog_public
         items = get_trait_catalog_public()
-        return {"total": len(items), "families": TRAIT_FAMILIES_VI, "traits": items}
+        return {
+            "total": len(items),
+            "families": TRAIT_FAMILIES_VI,
+            "traits": items,
+            "synergies": get_gene_synergies_public(),
+        }
 
     @app.post("/api/commands")
     def api_commands(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -312,7 +325,7 @@ def create_godeye_app(
         finally:
             queries.close()
 
-    app = FastAPI(title="A-Life GodEye Studio v7.0", version="7.0.0", lifespan=_lifespan)
+    app = FastAPI(title="A-Life GodEye Studio v8.0", version="8.0.0", lifespan=_lifespan)
     app.state.queries = queries
     app.state.ws_kbps = 0.0
 
@@ -336,7 +349,13 @@ def create_godeye_app(
 
 
 def _safe_query(fn: Any) -> Any:
-    try:
-        return fn()
-    except sqlite3.OperationalError as exc:
-        raise HTTPException(status_code=503, detail=f"Cơ sở dữ liệu đang khởi tạo: {exc}") from exc
+    for attempt in range(3):
+        try:
+            return fn()
+        except sqlite3.OperationalError as exc:
+            if attempt < 2 and "locked" in str(exc).lower():
+                time.sleep(0.03 * (attempt + 1))
+                continue
+            raise HTTPException(status_code=503, detail=f"Cơ sở dữ liệu đang bận hoặc khởi tạo: {exc}") from exc
+        except sqlite3.DatabaseError as exc:
+            raise HTTPException(status_code=503, detail=f"Lỗi truy vấn SQLite WAL: {exc}") from exc

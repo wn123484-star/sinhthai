@@ -23,6 +23,7 @@ class FolderSense:
     cell_count: int = 0
     pher_food: int = 0
     pher_warn: int = 0
+    plsm_id: str = ""
     prey_by_sp: dict[str, tuple[int, str, str]] = field(default_factory=dict)  # sp -> (energy, eid, parent_m)
 
 
@@ -59,6 +60,9 @@ def _get_sense_map(engine: SimulationEngine) -> dict[str, FolderSense]:
                 fs.pher_warn += 1
             else:
                 fs.pher_food += 1
+        elif ent.ext == "plsm":
+            if not fs.plsm_id:
+                fs.plsm_id = ent.entity_id
         else:
             key = f".{ent.ext}"
             raw_e = int(ent.energy) + int(ent.trapped_energy)
@@ -422,6 +426,49 @@ def _cond_alone(eng: SimulationEngine, ent: EntityRecord) -> bool:
     return fs.cell_count <= 2
 
 
+def _plan_cross_bridge(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
+    """Cross an active Ecotone transitional chamber or Cross-Tier bridge (1 AP with affinity, else 1). # [ALIFE-V8-ECOTONE]"""
+    links = engine.cache.get_corridor_neighbors(ent.folder_id)
+    dst_fid = ""
+    cor_id = ""
+    if links:
+        smap = _get_sense_map(engine)
+        digest = set(ent.get_dna().get("digest", [".food"]))
+        best_score = -10**9
+        for folder, cor in links:
+            sc = _folder_food_score(smap, folder.folder_id, digest, ent) - (folder.file_count // 3)
+            if folder.biome == "ECOTONE":
+                sc += 45
+            if sc > best_score:
+                best_score = sc
+                dst_fid = folder.folder_id
+                cor_id = cor.corridor_id
+    return ActionIntent(
+        op="CROSS_BRIDGE",
+        src_id=ent.entity_id,
+        dst_id=dst_fid,
+        ap_step=step,
+        src_max_ap=max_ap,
+        meta={"target_folder_id": dst_fid, "corridor_id": cor_id},
+    )
+
+
+def _plan_absorb_plasmid(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
+    """Target a local .plsm genetic spore for Horizontal Gene Transfer (HGT). # [ALIFE-V8-HGT]"""
+    fs = _get_sense_map(engine).get(ent.folder_id)
+    dst_id = fs.plsm_id if fs is not None else ""
+    return ActionIntent(op="ABSORB_PLASMID", src_id=ent.entity_id, dst_id=dst_id, ap_step=step, src_max_ap=max_ap)
+
+
+def _cond_bridge(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    return bool(eng.cache.get_corridor_neighbors(ent.folder_id))
+
+
+def _cond_plasmid(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    fs = _get_sense_map(eng).get(ent.folder_id)
+    return bool(fs is not None and fs.plsm_id)
+
+
 def _cond_deep(eng: SimulationEngine, ent: EntityRecord) -> bool:
     f = eng.cache.folders.get(ent.folder_id)
     return f is not None and f.level >= 3
@@ -439,6 +486,8 @@ CONDITION_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord], bool]] 
     "IF_RICH_CAVE": _cond_rich_cave,
     "IF_ALONE": _cond_alone,
     "IF_DEEP": _cond_deep,
+    "IF_BRIDGE": _cond_bridge,
+    "IF_PLASMID": _cond_plasmid,
 }
 
 INSTINCT_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord, int, int], ActionIntent]] = {
@@ -458,6 +507,8 @@ INSTINCT_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord, int, int]
     "FLEE_PREDATOR": _plan_flee_predator,
     "SHARE_KIN": _plan_share_kin,
     "TEND_FLORA": _plan_tend_flora,
+    "CROSS_BRIDGE": _plan_cross_bridge,
+    "ABSORB_PLASMID": _plan_absorb_plasmid,
 }
 
 

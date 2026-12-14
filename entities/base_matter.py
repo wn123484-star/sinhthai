@@ -74,6 +74,7 @@ def make_matter_record(
         "dung": physics.ttl_dung,
         "pher": physics.ttl_pher,
         "virx": physics.ttl_virx,
+        "plsm": 120,
     }
     ttl = int(ttl_map.get(clean_ext, 0))
     durability = (

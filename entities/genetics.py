@@ -16,9 +16,18 @@ from entities.creature import (
     compute_dynamic_bmr,
     create_cell_record,
     normalize_digest,
+    normalize_pathway,
+    normalize_ploidy,
+    normalize_reg_switches,
     normalize_traits,
 )
-from entities.traits_catalog import aggregate_trait_effects, pick_catalyst_trait
+from entities.traits_catalog import (
+    METABOLIC_PATHWAYS,
+    REGULATORY_CONDITIONS,
+    REGULATORY_RESPONSES,
+    aggregate_trait_effects,
+    pick_catalyst_trait,
+)
 
 
 def _pick_evolvable_ext(rng: random.Random, available_exts: tuple[str, ...] | None = None) -> str:
@@ -28,9 +37,10 @@ def _pick_evolvable_ext(rng: random.Random, available_exts: tuple[str, ...] | No
     return "." + rng.choice(tuple(sorted(INERT_SEED_EXTENSIONS)))
 
 
-def find_compatible_mate(engine: SimulationEngine, mother: EntityRecord) -> EntityRecord | None:
-    """Fast mate lookup via species_hash on RAM/SQLite cache in the same folder. # [ALIFE-T023]"""
+def find_compatible_mate(engine: SimulationEngine, mother: EntityRecord, *, allow_ecotone_hybrid: bool = False) -> EntityRecord | None:
+    """Fast mate lookup via species_hash, plus natural cross-biome hybridization inside ECOTONE chambers. # [ALIFE-V8-GENOME]"""
     entities = engine.cache.entities
+    hybrid_cand: EntityRecord | None = None
     for eid in engine.cache.folder_entities.get(mother.folder_id, ()):
         if eid == mother.entity_id:
             continue
@@ -39,14 +49,19 @@ def find_compatible_mate(engine: SimulationEngine, mother: EntityRecord) -> Enti
             continue
         if peer.species_hash == mother.species_hash:
             return peer
-    return None
+        if allow_ecotone_hybrid and hybrid_cand is None and peer.diet_role == mother.diet_role:
+            hybrid_cand = peer
+    return hybrid_cand
 
 
 def crossover_dna(dna_m: dict[str, Any], dna_f: dict[str, Any] | None, rng: random.Random) -> dict[str, Any]:
-    """Key-level 50/50 trait inheritance including emergent traits dictionary. # [ALIFE-V3-GENETICS]"""
+    """O(k) key-level 50/50 multi-layer genome recombination (alleles, ploidy, pathway, GRN switches). # [ALIFE-V8-GENOME]"""
     tm = normalize_traits(dna_m.get("traits"))
+    pm = normalize_ploidy(dna_m.get("ploidy", 1))
+    pwm = normalize_pathway(dna_m.get("pathway"))
+    rm = normalize_reg_switches(dna_m.get("reg_switches"))
     if dna_f is None:
-        out = {
+        out: dict[str, Any] = {
             "vision": int(dna_m.get("vision", 1)),
             "max_ap": int(dna_m.get("max_ap", 2)),
             "digest": list(dna_m.get("digest", [".food"])),
@@ -56,6 +71,12 @@ def crossover_dna(dna_m: dict[str, Any], dna_f: dict[str, Any] | None, rng: rand
         }
         if tm:
             out["traits"] = dict(tm)
+        if pm > 1:
+            out["ploidy"] = pm
+        if pwm:
+            out["pathway"] = pwm
+        if rm:
+            out["reg_switches"] = dict(rm)
         return out
 
     child: dict[str, Any] = {}
@@ -66,12 +87,31 @@ def crossover_dna(dna_m: dict[str, Any], dna_f: dict[str, Any] | None, rng: rand
 
     tf = normalize_traits(dna_f.get("traits"))
     merged_traits: dict[str, int] = {}
-    for tkey in TRAIT_LIMITS:
-        chosen = tm.get(tkey, 0) if rng.random() < 0.5 else tf.get(tkey, 0)
+    for tkey in (set(tm.keys()) | set(tf.keys())):
+        vm = tm.get(tkey, 0)
+        vf = tf.get(tkey, 0)
+        chosen = max(vm, vf) if (vm > 0 and vf > 0 and rng.random() < 0.65) else (vm if rng.random() < 0.5 else vf)
         if chosen > 0:
             merged_traits[tkey] = chosen
     if merged_traits:
         child["traits"] = merged_traits
+
+    pf = normalize_ploidy(dna_f.get("ploidy", 1))
+    ploidy = max(pm, pf) if (pm != pf and rng.random() < 0.65) else (pm if rng.random() < 0.5 else pf)
+    if ploidy > 1:
+        child["ploidy"] = ploidy
+    pwf = normalize_pathway(dna_f.get("pathway"))
+    pw = pwm if rng.random() < 0.5 else pwf
+    if pw:
+        child["pathway"] = pw
+    rf = normalize_reg_switches(dna_f.get("reg_switches"))
+    merged_reg: dict[str, str] = {}
+    for rk in (set(rm.keys()) | set(rf.keys())):
+        val_r = rm.get(rk) if rng.random() < 0.5 else rf.get(rk)
+        if val_r and len(merged_reg) < 4:
+            merged_reg[rk] = val_r
+    if merged_reg:
+        child["reg_switches"] = merged_reg
     return child
 
 
@@ -82,28 +122,106 @@ def _mutate_emergent_traits(
     p: float,
     diet_catalyst: str,
     folder_biome: str,
+    ploidy: int = 1,
 ) -> dict[str, int]:
-    """Open-ended mutation across all 54 biological traits catalyzed by biome, diet & niche. # [ALIFE-V5-TRAITS]"""
+    """Open-ended adaptive radiation across all 1,024 alleles catalyzed by biome, ecotone & diet. # [ALIFE-V8-GENOME]"""
     out = dict(traits)
-    # Allow organic accumulation up to 14 distinct specialized traits per organism
-    prob = min(0.45, p * 2.4)
+    max_slots = 24 + (ploidy - 1) * 8  # 24 haploid, 32 diploid, 40 triploid
+    ecotone_boost = 1.45 if folder_biome == "ECOTONE" else 1.0
+    prob = min(0.72, p * 3.8 * ecotone_boost)
     if rng.random() >= prob:
         return normalize_traits(out)
 
-    rolls = 2 if rng.random() < 0.35 else 1
+    rolls = 3 if (folder_biome == "ECOTONE" and rng.random() < 0.45) else (2 if rng.random() < 0.58 else 1)
     for _ in range(rolls):
         chosen = pick_catalyst_trait(digest, rng, diet_catalyst=diet_catalyst, folder_biome=folder_biome)
         cur = out.get(chosen, 0)
-        if cur == 0 and len(out) >= 28:
+        if cur == 0 and len(out) >= max_slots:
             drop_k = rng.choice(list(out.keys()))
             out.pop(drop_k, None)
-        delta = 1 if (cur == 0 or rng.random() < 0.76) else -1
+        delta = 1 if (cur == 0 or rng.random() < 0.80) else -1
         new_val = max(0, min(TRAIT_LIMITS.get(chosen, 2), cur + delta))
         if new_val > 0:
             out[chosen] = new_val
         else:
             out.pop(chosen, None)
     return normalize_traits(out)
+
+
+def _mutate_genome_layers(out: dict[str, Any], rng: random.Random, p: float, folder_biome: str) -> None:
+    """Evolve chromosomal ploidy (1..3), metabolic pathway & GRN epigenetic switches. # [ALIFE-V8-GENOME]"""
+    ploidy = normalize_ploidy(out.get("ploidy", 1))
+    if rng.random() < min(0.22, p * 1.4):
+        step = 1 if (ploidy < 2 and rng.random() < 0.78) else rng.choice((-1, 1))
+        ploidy = max(1, min(3, ploidy + step))
+    if ploidy > 1:
+        out["ploidy"] = ploidy
+    else:
+        out.pop("ploidy", None)
+
+    pw = normalize_pathway(out.get("pathway"))
+    if not pw and rng.random() < min(0.30, p * 2.2):
+        out["pathway"] = rng.choice(METABOLIC_PATHWAYS)
+    elif pw and rng.random() < min(0.14, p * 0.9):
+        out["pathway"] = rng.choice(METABOLIC_PATHWAYS)
+
+    reg = normalize_reg_switches(out.get("reg_switches"))
+    if rng.random() < min(0.32, p * 2.1 * (1.35 if folder_biome == "ECOTONE" else 1.0)):
+        cond = "ECOTONE" if (folder_biome == "ECOTONE" and rng.random() < 0.45) else rng.choice(REGULATORY_CONDITIONS)
+        if cond in reg and rng.random() < 0.28:
+            reg.pop(cond, None)
+        elif len(reg) < 4 or cond in reg:
+            reg[cond] = rng.choice(REGULATORY_RESPONSES)
+    if reg:
+        out["reg_switches"] = reg
+    else:
+        out.pop("reg_switches", None)
+
+
+_BRAIN_MUTATION_MOTIFS: tuple[tuple[str, str], ...] = (
+    ("IF_NO_FOOD", "SEEK_FOOD"),
+    ("IF_NO_FOOD", "FORAGE_MEMORY"),
+    ("IF_BRIDGE", "CROSS_BRIDGE"),
+    ("IF_PLASMID", "ABSORB_PLASMID"),
+    ("IF_NO_FOOD", "CROSS_BRIDGE"),
+    ("IF_DANGER", "CROSS_BRIDGE"),
+    ("IF_DANGER", "FLEE_PREDATOR"),
+    ("IF_DANGER", "SIGNAL_ALARM"),
+    ("IF_INJURED", "FLEE_PREDATOR"),
+    ("IF_INJURED", "REST"),
+    ("IF_PHER_WARN", "FLEE_PREDATOR"),
+    ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
+    ("IF_RICH_CAVE", "REPRODUCE"),
+    ("IF_READY", "REPRODUCE"),
+    ("IF_HUNGRY", "EAT"),
+    ("IF_HUNGRY", "FORAGE_MEMORY"),
+    ("IF_CROWDED", "DIG"),
+    ("IF_DEEP", "DIG"),
+    ("IF_NO_FOOD", "DIG"),
+    ("IF_READY", "SHARE_KIN"),
+    ("TEND_FLORA", "EAT"),
+    ("EAT", "REST"),
+    ("IF_NO_FOOD", "HUNT_PREY"),
+)
+
+
+def _mutate_brain_sequence(brain: list[str], rng: random.Random, cat: str) -> None:
+    """Apply motif insertion, swap, op insertion, or trim on evolvable brain ops. # [ALIFE-V8-GENOME]"""
+    roll = rng.random()
+    if roll < 0.22 and len(brain) >= 2:
+        i, j = rng.sample(range(len(brain)), 2)
+        brain[i], brain[j] = brain[j], brain[i]
+    elif roll < 0.62 and len(brain) <= 26:
+        pair = rng.choice(_BRAIN_MUTATION_MOTIFS)
+        pos = rng.randint(0, len(brain))
+        brain[pos:pos] = list(pair)
+    elif roll < 0.84 and len(brain) < 28:
+        op = "DIG" if (cat in ("CRYS", "MINR") and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
+        brain.insert(rng.randint(0, len(brain)), op)
+    elif len(brain) > 2:
+        brain.pop(rng.randrange(len(brain)))
+    else:
+        brain[0] = rng.choice(VALID_BRAIN_OPS)
 
 
 def mutate_dna(
@@ -126,11 +244,20 @@ def mutate_dna(
         "brain": list(dna.get("brain", ["EAT", "RANDOM_WALK"])),
         "toxic_hash": str(dna.get("toxic_hash", "")),
     }
+    ploidy = normalize_ploidy(dna.get("ploidy", 1))
+    if ploidy > 1:
+        out["ploidy"] = ploidy
+    pw = normalize_pathway(dna.get("pathway"))
+    if pw:
+        out["pathway"] = pw
+    reg = normalize_reg_switches(dna.get("reg_switches"))
+    if reg:
+        out["reg_switches"] = reg
     traits = normalize_traits(dna.get("traits"))
     shed_waste_ext: str | None = None
 
-    if rng.random() < (p * (1.75 if cat in ("ALGA", "MYCO", "MINR") else 1.35)):
-        delta_v = 1 if (out["vision"] < 2 and rng.random() < 0.74) else rng.choice((-1, 1))
+    if rng.random() < (p * (2.2 if cat in ("ALGA", "MYCO", "MINR") else 1.8)):
+        delta_v = 1 if (out["vision"] < 3 and rng.random() < 0.80) else rng.choice((-1, 1))
         out["vision"] = max(0, min(3, out["vision"] + delta_v))
     if rng.random() < (p * (1.3 if cat == "ALGA" else 1.0)):
         out["max_ap"] = max(1, min(5, out["max_ap"] + rng.choice((-1, 1))))
@@ -141,43 +268,7 @@ def mutate_dna(
     plasticity = 1.0 + 0.28 * min(3, prof.neural_plast)
     repair_damp = 0.74 if prof.dna_repair >= 2 else 1.0
     if rng.random() < (p * 1.55 * plasticity * repair_damp):
-        brain = out["brain"]
-        roll = rng.random()
-        motifs = (
-            ("IF_NO_FOOD", "SEEK_FOOD"),
-            ("IF_NO_FOOD", "FORAGE_MEMORY"),
-            ("IF_DANGER", "FLEE_PREDATOR"),
-            ("IF_DANGER", "SIGNAL_ALARM"),
-            ("IF_INJURED", "FLEE_PREDATOR"),
-            ("IF_INJURED", "REST"),
-            ("IF_PHER_WARN", "FLEE_PREDATOR"),
-            ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
-            ("IF_RICH_CAVE", "REPRODUCE"),
-            ("IF_READY", "REPRODUCE"),
-            ("IF_HUNGRY", "EAT"),
-            ("IF_HUNGRY", "FORAGE_MEMORY"),
-            ("IF_CROWDED", "DIG"),
-            ("IF_DEEP", "DIG"),
-            ("IF_NO_FOOD", "DIG"),
-            ("IF_READY", "SHARE_KIN"),
-            ("TEND_FLORA", "EAT"),
-            ("EAT", "REST"),
-            ("IF_NO_FOOD", "HUNT_PREY"),
-        )
-        if roll < 0.22 and len(brain) >= 2:
-            i, j = rng.sample(range(len(brain)), 2)
-            brain[i], brain[j] = brain[j], brain[i]
-        elif roll < 0.62 and len(brain) <= 26:
-            pair = rng.choice(motifs)
-            pos = rng.randint(0, len(brain))
-            brain[pos:pos] = list(pair)
-        elif roll < 0.84 and len(brain) < 28:
-            op = "DIG" if (cat in ("CRYS", "MINR") and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
-            brain.insert(rng.randint(0, len(brain)), op)
-        elif len(brain) > 2:
-            brain.pop(rng.randrange(len(brain)))
-        else:
-            brain[0] = rng.choice(VALID_BRAIN_OPS)
+        _mutate_brain_sequence(out["brain"], rng, cat)
 
     if rng.random() < p:
         roll = rng.random()
@@ -202,7 +293,10 @@ def mutate_dna(
     if rng.random() < (p * 0.55):
         out["toxic_hash"] = "" if out["toxic_hash"] and rng.random() < 0.45 else f"TOX_{rng.randrange(0xFFFF):04X}"
 
-    evolved_traits = _mutate_emergent_traits(traits, out["digest"], rng, p, cat, folder_biome)
+    _mutate_genome_layers(out, rng, p, folder_biome)
+    evolved_traits = _mutate_emergent_traits(
+        traits, out["digest"], rng, p, cat, folder_biome, ploidy=normalize_ploidy(out.get("ploidy", 1))
+    )
     if evolved_traits:
         out["traits"] = evolved_traits
 
@@ -252,7 +346,7 @@ def handle_reproduction(
     if ".cell" in mother_dna.get("digest", []) and mother.energy < 160:
         return True
 
-    mate = find_compatible_mate(engine, mother)
+    mate = find_compatible_mate(engine, mother, allow_ecotone_hybrid=(folder.biome == "ECOTONE"))
     raw_child_dna = crossover_dna(mother_dna, mate.get_dna() if mate else None, engine.rng)
     mut_rate = getattr(engine, "live_mutation_rate_pct", None)
     eff_mut = int(mut_rate) if mut_rate is not None else phys.mutation_rate_pct
@@ -320,12 +414,42 @@ def handle_reproduction(
                     links.pop(k, None)
             links[child_rec.species_hash] = mother.species_hash
     engine.cache.upsert_entity(child_rec)
+    if child_dna.get("traits"):
+        engine.cache.discovered_traits.update(child_dna["traits"].keys())
+    if mate is not None and mate.species_hash != mother.species_hash and folder.biome == "ECOTONE":
+        engine.cache.hybrid_births_total += 1
     engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))
 
     if shed_ext and len(engine.cache.inert_ids) < 900 and len(engine.cache.entities) < 13000 and engine.rng.random() < 0.45:
         _try_shed_inert_waste(engine, folder, mother, shed_ext, io_ops)
+    _maybe_bud_plasmid(engine, folder, mother, io_ops)
     return True
+
+
+def _maybe_bud_plasmid(
+    engine: SimulationEngine,
+    folder: FolderRecord,
+    mother: EntityRecord,
+    io_ops: list[IOOperation],
+) -> None:
+    """Bud a .plsm gene-archive spore in Ecotones or from plasmid-shedding lineages (strict delta == 0). # [ALIFE-V8-HGT]"""
+    if (
+        not engine.runtime_controls.hgt_enabled
+        or mother.energy < 95
+        or len(engine.cache.plsm_ids) >= 100
+    ):
+        return
+    if not (folder.biome == "ECOTONE" or mother.get_trait_profile().plasmid_yield > 0):
+        return
+    if engine.rng.random() >= (0.28 if folder.biome == "ECOTONE" else 0.12):
+        return
+    from entities.epigenetics_hgt import try_crystallize_plasmid
+    plsm_e = try_crystallize_plasmid(engine, mother, folder, 16, io_ops)
+    if plsm_e > 0:
+        mother.energy -= plsm_e
+        mother.disk_dirty = True
+        engine.cache.mark_entity_dirty(mother.entity_id)
 
 
 def _try_shed_inert_waste(

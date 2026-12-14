@@ -17,8 +17,8 @@ except ImportError:
 
 EXT_PATTERN = re.compile(r"^[a-z]{4}$")
 CHECKSUM_SUFFIX_RE = re.compile(rb',"checksum":"([0-9a-f]{64})"\}\Z')
-CORE_EXTENSIONS = frozenset({"cell", "food", "dung", "pher", "virx", "flor", "seed", "myco", "vent"})
-INERT_SEED_EXTENSIONS = frozenset({"dfhd", "toxn", "bone", "alga", "nect", "crys", "spor"})
+CORE_EXTENSIONS = frozenset({"cell", "food", "dung", "pher", "virx", "flor", "seed", "myco", "vent", "plsm"})
+INERT_SEED_EXTENSIONS = frozenset({"dfhd", "toxn", "bone", "alga", "nect", "crys", "spor", "biof"})
 FOOD_SUBTYPES = ("ALGA", "NECT", "CRYS", "SPOR", "BIOF", "HERB", "MYCO", "MINR")
 BIOME_FOOD_SUBTYPE: dict[str, str] = {
     "RUNG": "NECT",
@@ -27,6 +27,7 @@ BIOME_FOOD_SUBTYPE: dict[str, str] = {
     "HANG": "CRYS",
     "SAMAC": "CRYS",
     "TUYET": "SPOR",
+    "ECOTONE": "BIOF",
 }
 BIOME_SUBSTRATE_EXT: dict[str, str] = {
     "RUNG": "nect",
@@ -35,6 +36,7 @@ BIOME_SUBSTRATE_EXT: dict[str, str] = {
     "HANG": "crys",
     "SAMAC": "crys",
     "TUYET": "spor",
+    "ECOTONE": "biof",
 }
 
 

@@ -22,9 +22,9 @@ def apply_virx_exposure(engine: SimulationEngine, tick: int) -> int:
         for eid in engine.cache.folder_entities.get(fid, ()):
             cell = entities.get(eid)
             if cell is not None and cell.ext == "cell" and not cell.is_dead and cell.infected_until_tick < tick:
-                tr = cell.get_dna().get("traits") or {}
-                imm = int(tr.get("vir_immunity", 0))
-                thick = int(tr.get("thick_membrane", 0))
+                sp = cell.get_trait_profile()
+                imm = min(3, sp.vir_shield)
+                thick = min(3, sp.thick_mem)
                 if imm >= 3:
                     continue
                 eff_dur = max(10, dur - imm * 12 - thick * 6)
@@ -215,4 +215,13 @@ def handle_eat_interaction(
 
     src.last_diet_tag = dst.subtype or dst.ext.upper()
     engine._apply_digestion_math(src, dst, set(), io_ops)
+    # Passive HGT encounter when complex/ecotone cells forage beside a free .plsm spore (delta == 0) # [ALIFE-V8-HGT]
+    if engine.runtime_controls.hgt_enabled and not src.is_dead and engine.cache.plsm_ids:
+        if src.get_trait_profile().hgt_affinity > 0 or (engine.cache.folders.get(src.folder_id) and engine.cache.folders[src.folder_id].biome == "ECOTONE"):
+            for eid in list(engine.cache.folder_entities.get(src.folder_id, ())):
+                cand = engine.cache.entities.get(eid)
+                if cand is not None and not cand.is_dead and cand.ext == "plsm":
+                    from entities.epigenetics_hgt import resolve_absorb_plasmid
+                    resolve_absorb_plasmid(engine, src, eid, io_ops)
+                    break
     return True

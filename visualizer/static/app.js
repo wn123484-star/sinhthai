@@ -63,7 +63,7 @@
     const liveSp = Number(m.species_count ?? 0);
     if (cellsEl) cellsEl.textContent = liveCells.toLocaleString("vi-VN");
     if (rolesEl) {
-      rolesEl.textContent = `${m.herbivores ?? 0} cỏ • ${m.predators ?? 0} thịt • ${m.scavengers ?? 0} xác • ${m.waste_eaters ?? 0} lọc`;
+      rolesEl.textContent = `${m.herbivores ?? 0} thực vật • ${m.predators ?? 0} thịt • ${m.scavengers ?? 0} hoại sinh • ${m.waste_eaters ?? 0} khoáng`;
     }
     if (hudCells) hudCells.textContent = `Sinh vật: ${liveCells.toLocaleString("vi-VN")} • Loài: ${liveSp}`;
     const maxCap = Number(m.max_files ?? 20000);
@@ -201,6 +201,7 @@
     };
     bindChk("chk-heatmap", "showHeatmap");
     bindChk("chk-tunnels", "showTunnels");
+    bindChk("chk-corridors", "showCorridors");
     bindChk("chk-labels", "showLabels");
 
     document.getElementById("btn-zoom-in")?.addEventListener("click", () => canvasCtrl.zoomBy(1.22));
@@ -219,29 +220,43 @@
     });
   }
 
+  let wsRetryMs = 1200;
+
   function connectWebSocket() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const wsDot = document.getElementById("ws-dot");
     const wsTxt = document.getElementById("ws-status");
-    const ws = new WebSocket(`${proto}://${location.host}/ws/universe`);
+    let ws;
+    try {
+      ws = new WebSocket(`${proto}://${location.host}/ws/universe`);
+    } catch (_) {
+      setTimeout(connectWebSocket, wsRetryMs);
+      return;
+    }
 
     ws.onopen = () => {
+      wsRetryMs = 1200;
       if (wsDot) { wsDot.classList.remove("offline"); wsDot.classList.add("online"); }
       if (wsTxt) wsTxt.textContent = "Đang kết nối WAL (Read-Only)";
     };
     ws.onmessage = (ev) => {
       try {
         const frame = JSON.parse(ev.data);
-        if (frame.waiting) return;
+        if (!frame || frame.waiting) return;
         if (canvasCtrl) canvasCtrl.setData(frame);
         updateHeaderTelemetry(frame);
         refreshActiveTabData(false);
       } catch (_) { /* ignore malformed frame */ }
     };
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) { /* ignore */ }
+    };
     ws.onclose = () => {
       if (wsDot) { wsDot.classList.remove("online"); wsDot.classList.add("offline"); }
       if (wsTxt) wsTxt.textContent = "Đang kết nối lại...";
-      setTimeout(connectWebSocket, 1400);
+      const wait = wsRetryMs;
+      wsRetryMs = Math.min(8000, Math.round(wsRetryMs * 1.4));
+      setTimeout(connectWebSocket, wait);
     };
   }
 
