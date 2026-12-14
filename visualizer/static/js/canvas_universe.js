@@ -258,18 +258,28 @@
     _layoutFoldersNonOverlapping(folders) {
       const idSet = new Set(folders.map((f) => f.folder_id));
       const byParent = new Map();
-      const l1 = [];
+      const l1Primary = [];
+      const l1Ecotones = [];
+      const RING_ORDER = ["RUNG", "BIEN", "SAMAC", "HANG", "DAM", "TUYET"];
       for (const f of folders) {
-        if (!f.parent_id || !idSet.has(f.parent_id)) l1.push(f);
-        else {
+        if (!f.parent_id || !idSet.has(f.parent_id)) {
+          if (f.biome === "ECOTONE") l1Ecotones.push(f);
+          else l1Primary.push(f);
+        } else {
           if (!byParent.has(f.parent_id)) byParent.set(f.parent_id, []);
           byParent.get(f.parent_id).push(f);
         }
       }
+      // Sort primary L1 biomes into exact canonical clockwise spatial ring so neighbors sit physically adjacent!
+      l1Primary.sort((a, b) => {
+        const ia = RING_ORDER.indexOf(a.biome);
+        const ib = RING_ORDER.indexOf(b.biome);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a.folder_id).localeCompare(String(b.folder_id));
+      });
       const next = new Map();
-      const ring1 = Math.max(230, l1.length * 46);
-      l1.forEach((f, idx) => {
-        const ang = (Math.PI * 2 * idx) / Math.max(1, l1.length) - Math.PI / 2;
+      const ring1 = Math.max(270, l1Primary.length * 52);
+      l1Primary.forEach((f, idx) => {
+        const ang = (Math.PI * 2 * idx) / Math.max(1, l1Primary.length) - Math.PI / 2;
         next.set(f.folder_id, {
           x: Math.cos(ang) * ring1,
           y: Math.sin(ang) * ring1,
@@ -277,6 +287,28 @@
           data: f,
           angle: ang,
         });
+      });
+
+      // Place each ECOTONE chamber at the geometric bisector midpoint between its two bridged biomes! [ALIFE-V8.1-ECOTONE]
+      const corList = (this.frameData && this.frameData.corridors) || [];
+      const ecoLinkMap = new Map();
+      for (const cor of corList) {
+        if (cor.ecotone_folder_id) ecoLinkMap.set(cor.ecotone_folder_id, cor);
+      }
+      l1Ecotones.forEach((f, idx) => {
+        const cor = ecoLinkMap.get(f.folder_id);
+        const sa = cor ? next.get(cor.src_folder_id) : null;
+        const sb = cor ? next.get(cor.dst_folder_id) : null;
+        if (sa && sb) {
+          const mx = (sa.x + sb.x) * 0.5;
+          const my = (sa.y + sb.y) * 0.5;
+          const ang = Math.atan2(my, mx);
+          const dist = Math.max(ring1 * 1.12, Math.hypot(mx, my) + 76);
+          next.set(f.folder_id, { x: Math.cos(ang) * dist, y: Math.sin(ang) * dist, r: 78, data: f, angle: ang });
+        } else {
+          const ang = (Math.PI * 2 * (idx + 0.5)) / Math.max(1, l1Ecotones.length) - Math.PI / 2;
+          next.set(f.folder_id, { x: Math.cos(ang) * (ring1 * 1.15), y: Math.sin(ang) * (ring1 * 1.15), r: 78, data: f, angle: ang });
+        }
       });
 
       const placeChildren = (pid, depth) => {
@@ -299,7 +331,8 @@
           placeChildren(ch.folder_id, depth + 1);
         });
       };
-      for (const f of l1) placeChildren(f.folder_id, 2);
+      for (const f of l1Primary) placeChildren(f.folder_id, 2);
+      for (const f of l1Ecotones) placeChildren(f.folder_id, 2);
 
       // Iterative repulsion pass so NO two caves ever overlap (even at 96 caves)! # [ALIFE-V5-UI]
       const nodes = Array.from(next.values());
@@ -479,9 +512,10 @@
         if (!a || !b) continue;
         const mid = cor.ecotone_folder_id ? this.folderPos.get(cor.ecotone_folder_id) : null;
         const isEco = cor.bridge_type === "CROSS_BIOME";
+        const isSame = cor.bridge_type === "SAME_TIER";
         const isBio = cor.bridge_type === "BIO_EXCAVATED";
-        const strokeCol = isEco ? "rgba(45, 212, 191, 0.72)" : (isBio ? "rgba(251, 191, 36, 0.72)" : "rgba(232, 121, 249, 0.65)");
-        const beadCol = isEco ? "#2dd4bf" : (isBio ? "#fbbf24" : "#e879f9");
+        const strokeCol = isEco ? "rgba(45, 212, 191, 0.78)" : (isSame ? "rgba(56, 189, 248, 0.72)" : (isBio ? "rgba(251, 191, 36, 0.72)" : "rgba(232, 121, 249, 0.62)"));
+        const beadCol = isEco ? "#2dd4bf" : (isSame ? "#38bdf8" : (isBio ? "#fbbf24" : "#e879f9"));
 
         const segs = mid ? [[a, mid], [mid, b]] : [[a, b]];
         for (const [p1, p2] of segs) {

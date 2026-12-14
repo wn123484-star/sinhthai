@@ -405,18 +405,18 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         self.assertEqual(r_js.status_code, 200)
         self.assertIn("no-store", r_js.headers.get("cache-control", "").lower())
 
-        # Verify /api/controls, /api/health, and /api/universe expose v8.0.0-alife + persisted 20x!
+        # Verify /api/controls, /api/health, and /api/universe expose v8.1.0-alife + persisted 20x!
         c_res = client.get("/api/controls").json()
-        self.assertEqual(c_res["version"], "8.0.0-alife")
+        self.assertEqual(c_res["version"], "8.1.0-alife")
         self.assertEqual(c_res["controls"]["speed_multiplier"], 20)
         self.assertTrue(c_res["controls"]["is_paused"])
 
         h_res = client.get("/api/health").json()
-        self.assertEqual(h_res["version"], "8.0.0-alife")
+        self.assertEqual(h_res["version"], "8.1.0-alife")
         self.assertEqual(h_res["controls"]["speed_multiplier"], 20)
 
         u_res = client.get("/api/universe?limit=4500").json()
-        self.assertEqual(u_res["version"], "8.0.0-alife")
+        self.assertEqual(u_res["version"], "8.1.0-alife")
         self.assertEqual(u_res["controls"]["speed_multiplier"], 20)
         self.assertIn("corridors", u_res)
 
@@ -521,6 +521,34 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         self.assertEqual(an["domains_total"], 32)
         self.assertEqual(an["energy_audit"]["delta"], 0)
         self.assertGreater(an["dna_complexity"]["avg_gci"], 40)
+
+        # v8.1: Spatial proximity & same-tier affinity + 12-organ morphology + 10-axis phenotype + cave geochemistry
+        from core.state_db import FolderRecord
+        from core.validator import FOOD_SUBTYPES
+        from entities.phenotype import analyze_organism_phenotype
+        from environment.corridor_manager import biome_ring_distance, compute_proximity_weight
+        from visualizer.morphology import dna_to_morphology
+
+        self.assertEqual(len(FOOD_SUBTYPES), 14)
+        self.assertEqual(biome_ring_distance("RUNG", "BIEN"), 1)
+        self.assertEqual(biome_ring_distance("RUNG", "HANG"), 3)
+        f_r2 = FolderRecord("A", None, "A", 2, "RUNG")
+        f_b2 = FolderRecord("B", None, "B", 2, "BIEN")
+        f_h4 = FolderRecord("C", None, "C", 4, "HANG")
+        self.assertGreater(compute_proximity_weight(f_r2, f_b2), compute_proximity_weight(f_r2, f_h4) * 10.0)
+        self.assertGreaterEqual(len(eng.cache.corridors), 12)
+
+        morph = dna_to_morphology(rich_dna, species_hash="SP_V81TEST", energy=220)
+        self.assertEqual(morph["nuclei_count"], 3)
+        self.assertTrue(morph["epistasis_star"])
+        self.assertGreater(morph["plasmid_rings"], 0)
+        pheno = analyze_organism_phenotype(rich_dna)
+        self.assertEqual(len(pheno["axes"]), 10)
+        self.assertGreaterEqual(len(pheno["organs_vi"]), 4)
+        fid0 = next(iter(eng.cache.folders))
+        fdet = client.get(f"/api/folder/{fid0}").json()
+        self.assertIn("chemistry", fdet)
+        self.assertIn("ph_x10", fdet["chemistry"])
         app.state.queries.close()
         eng.close()
 

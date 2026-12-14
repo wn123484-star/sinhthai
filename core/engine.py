@@ -951,12 +951,12 @@ class SimulationEngine:
         max_caves = max(24, min(160, int(self.runtime_controls.max_caves_override)))
         prof = src.get_trait_profile()
         max_children = 4 if prof.dig_bonus > 0 else 3
-        # Bio-excavated cross-tunnel: deep burrowing pioneers can breach across to another biome/tier! # [ALIFE-V8-ECOTONE]
+        # Bio-excavated cross-tunnel: deep burrowing pioneers easily breach into adjacent same-level biomes! # [ALIFE-V8.1-ECOTONE]
         if (
             self.runtime_controls.corridors_enabled
             and cur.level >= 2
-            and (prof.dig_bonus >= 1 or prof.corridor_affinity >= 1)
-            and self.rng.random() < (0.14 if cur.level >= 3 else 0.06)
+            and (prof.dig_bonus >= 1 or prof.corridor_affinity >= 1 or cur.level >= 3)
+            and self.rng.random() < (0.28 if cur.level >= 3 else 0.14)
         ):
             if self.corridors.try_bio_excavate_cross_tunnel(self.cache, cur, src.species_hash, self.tick) is not None:
                 return

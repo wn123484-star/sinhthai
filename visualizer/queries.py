@@ -327,7 +327,7 @@ class GodEyeQueries:
         raw_cur.row_factory = None
         entities = raw_cur.execute(sql_ent, params).fetchall()
         frame = {
-            "version": "8.0.0-alife",
+            "version": "8.1.0-alife",
             "controls": controls,
             "metrics": summary["metrics"],
             "folders": summary["folders"],
@@ -378,25 +378,8 @@ class GodEyeQueries:
         if data.get("species_hash"):
             sp_row = conn.execute("SELECT * FROM species_registry WHERE species_hash = ?", (data["species_hash"],)).fetchone()
             sp_info = dict(sp_row) if sp_row else None
-        from entities.creature import compute_cognitive_iq, compute_genome_complexity, normalize_pathway, normalize_ploidy, normalize_reg_switches
-        from entities.traits_catalog import METABOLIC_PATHWAY_VI, SYNERGY_MAP, aggregate_trait_effects
-        genome_info = {}
-        if data.get("ext") == "cell" and isinstance(dna, dict):
-            prof = aggregate_trait_effects(dna.get("traits"))
-            pw = normalize_pathway(dna.get("pathway"))
-            genome_info = {
-                "gci": compute_genome_complexity(dna, profile=prof),
-                "iq": compute_cognitive_iq(dna, profile=prof),
-                "ploidy": normalize_ploidy(dna.get("ploidy", 1)),
-                "pathway": pw,
-                "pathway_vi": METABOLIC_PATHWAY_VI.get(pw, "Chuyển hóa cơ bản"),
-                "reg_switches": normalize_reg_switches(dna.get("reg_switches")),
-                "domain_diversity": prof.domain_diversity,
-                "active_synergies": [
-                    {"id": sid, "name_vi": SYNERGY_MAP[sid].name_vi, "desc_vi": SYNERGY_MAP[sid].desc_vi}
-                    for sid in prof.active_synergies if sid in SYNERGY_MAP
-                ],
-            }
+        from entities.phenotype import analyze_organism_phenotype
+        genome_info = analyze_organism_phenotype(dna) if data.get("ext") == "cell" and isinstance(dna, dict) else {}
         result = {
             "entity": data,
             "dna": dna,
@@ -450,7 +433,17 @@ class GodEyeQueries:
                 (folder_id,),
             ).fetchall()
         ]
-        return {"folder": folder, "children": children, "corridors": cor_links, "breakdown": breakdown, "total_energy": total_energy, "entities": sample_cells}
+        from environment.biome_manager import compute_cave_chemistry
+        chem = compute_cave_chemistry(
+            str(folder.get("biome", "RUNG")),
+            int(folder.get("level", 1)),
+            flora_cnt=int(breakdown.get("flor", 0)),
+            vent_cnt=int(breakdown.get("vent", 0)),
+            dung_cnt=int(breakdown.get("dung", 0)),
+            inert_cnt=int(breakdown.get("inert", 0)),
+            dug_by=str(folder.get("dug_by_species", "")),
+        )
+        return {"folder": folder, "chemistry": chem, "children": children, "corridors": cor_links, "breakdown": breakdown, "total_energy": total_energy, "entities": sample_cells}
 
     def get_corridors(self) -> list[dict[str, Any]]:
         """List all active Ecotone & Cross-Tier ecological bridges Read-Only. # [ALIFE-V8-ECOTONE]"""

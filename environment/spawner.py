@@ -8,7 +8,7 @@ from typing import Any
 from core.config import Settings
 from core.energy_ledger import EnergyLedger
 from core.state_db import FolderRecord, WorldMemoryCache
-from core.validator import BIOME_FOOD_SUBTYPE, BIOME_SUBSTRATE_EXT
+from core.validator import BIOME_FOOD_POOL, BIOME_FOOD_SUBTYPE, BIOME_SUBSTRATE_EXT
 from core.warden import CapacityDeniedError, TheWarden
 from entities.base_matter import make_matter_record
 from entities.creature import create_cell_record
@@ -331,12 +331,12 @@ class Spawner:
                 cave_quota = min(36, max(14, len(pool) // 2))
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
-                    sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
+                    sub_pool_f = BIOME_FOOD_POOL.get(folder.biome) or (BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB"),)
                     for idx_p in range(base_count):
                         if total_files + food_added >= self.settings.max_files:
                             break
-                        s_tag = "BIOF" if (idx_p == 0 and self.rng.random() < 0.14) else sub
-                        pkt_e = food_energy + (20 if s_tag == "BIOF" else 0)
+                        s_tag = "BIOF" if (idx_p == 0 and self.rng.random() < 0.14) else self.rng.choice(sub_pool_f)
+                        pkt_e = food_energy + (20 if s_tag in ("BIOF", "SYMB", "THER") else 0)
                         if self._spawn_single_matter(cache, folder, "food", pkt_e, tick, is_init=False, subtype=s_tag):
                             food_added += 1
 

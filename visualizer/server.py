@@ -70,7 +70,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "8.0.0-alife",
+            "version": "8.1.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }
@@ -95,12 +95,12 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
 
     @app.get("/api/controls")
     def api_controls() -> dict[str, Any]:
-        return {"version": "8.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
+        return {"version": "8.1.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
 
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:
         st = _safe_query(queries.get_state_summary)
-        st["version"] = "8.0.0-alife"
+        st["version"] = "8.1.0-alife"
         st["controls"] = _safe_query(queries.get_runtime_controls)
         return st
 
@@ -325,7 +325,7 @@ def create_godeye_app(
         finally:
             queries.close()
 
-    app = FastAPI(title="A-Life GodEye Studio v8.0", version="8.0.0", lifespan=_lifespan)
+    app = FastAPI(title="A-Life GodEye Studio v8.1", version="8.1.0", lifespan=_lifespan)
     app.state.queries = queries
     app.state.ws_kbps = 0.0
 

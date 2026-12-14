@@ -211,13 +211,15 @@ def _read_v8_corridor_and_hgt_summary(conn: sqlite3.Connection, live_traits: dic
     except (sqlite3.OperationalError, ValueError):
         pass
 
-    cor_total = eco_c = tier_c = bio_c = 0
+    cor_total = eco_c = same_c = tier_c = bio_c = 0
     try:
         for cr in conn.execute("SELECT bridge_type FROM corridors WHERE is_active = 1").fetchall():
             cor_total += 1
             bt = str(cr["bridge_type"])
             if bt == "CROSS_BIOME":
                 eco_c += 1
+            elif bt == "SAME_TIER":
+                same_c += 1
             elif bt == "BIO_EXCAVATED":
                 bio_c += 1
             else:
@@ -235,6 +237,7 @@ def _read_v8_corridor_and_hgt_summary(conn: sqlite3.Connection, live_traits: dic
         "discovered_traits_count": len(discovered),
         "active_corridors": cor_total,
         "ecotone_bridges": eco_c,
+        "same_tier_bridges": same_c,
         "cross_tier_tunnels": tier_c,
         "bio_excavated_tunnels": bio_c,
         "plsm_live_count": plsm_c,

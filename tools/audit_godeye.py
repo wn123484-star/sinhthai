@@ -44,7 +44,7 @@ def benchmark_15k_queries() -> dict[str, object]:
         dna_b = {"vision": 3, "max_ap": 4, "digest": [".cell"], "efficiency_pct": 70, "brain": ["EAT", "MOVE_SIDE"], "toxic_hash": "TOX_A"}
         q = 0
         for f in folders:
-            for j in range(420):
+            for j in range(410):
                 if len(eng.cache.entities) >= 15000:
                     break
                 if j % 3 == 0:

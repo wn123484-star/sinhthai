@@ -1,21 +1,43 @@
-"""Intelligent Ecotone Transitional Biomes, Cross-Tier Fault Shafts & Bio-Excavated Corridors. # [ALIFE-V8-ECOTONE]"""
+"""Spatial-Proximity & Same-Tier Ecotone Corridors, Cross-Tier Faults & Bio-Excavated Links. # [ALIFE-V8.1-ECOTONE]"""
 
 from __future__ import annotations
 
 import random
-from typing import Any
 
 from core.state_db import CorridorRecord, FolderRecord, WorldMemoryCache
 from core.warden import WallDeniedError
-from environment.biome_manager import BiomeManager
+from environment.biome_manager import BIOMES, BiomeManager
 
 
-MAX_ACTIVE_CORRIDORS = 18
+MAX_ACTIVE_CORRIDORS = 36
 ECOTONE_BIOME = "ECOTONE"
+BIOME_RING_INDEX: dict[str, int] = {b: i for i, b in enumerate(BIOMES)}
+
+
+def biome_ring_distance(b1: str, b2: str) -> int:
+    """Cyclic angular distance (0..3) between two biomes on the 6-sector spatial ring. # [ALIFE-V8.1-ECOTONE]"""
+    if b1 == b2:
+        return 0
+    if b1 == ECOTONE_BIOME or b2 == ECOTONE_BIOME:
+        return 1
+    i1 = BIOME_RING_INDEX.get(b1, 0)
+    i2 = BIOME_RING_INDEX.get(b2, 0)
+    n = len(BIOMES)
+    diff = abs(i1 - i2)
+    return min(diff, n - diff)
+
+
+def compute_proximity_weight(a: FolderRecord, b: FolderRecord) -> float:
+    """Higher cross-link probability for spatially adjacent biomes AND same-level caves. # [ALIFE-V8.1-ECOTONE]"""
+    r_dist = biome_ring_distance(a.biome, b.biome)
+    l_diff = abs(int(a.level) - int(b.level))
+    biome_w = 4.8 if r_dist == 1 else (1.4 if r_dist == 2 else (0.55 if r_dist == 3 else 0.9))
+    tier_w = 3.8 if l_diff == 0 else (1.5 if l_diff == 1 else 0.55)
+    return round(biome_w * tier_w, 3)
 
 
 class CorridorManager:
-    """Manages cross-biome Ecotone chambers & cross-tier tunnels strictly under Warden safety. # [ALIFE-V8-ECOTONE]"""
+    """Manages proximity-weighted Ecotone bridges, same-tier cross-links & cross-tier shafts. # [ALIFE-V8.1-ECOTONE]"""
 
     def __init__(self, biomes: BiomeManager, rng: random.Random) -> None:
         self.biomes = biomes
@@ -45,7 +67,7 @@ class CorridorManager:
         return False
 
     def seed_initial_ecotones(self, cache: WorldMemoryCache, tick: int = 0) -> int:
-        """Create 3 natural Ecotone transitional chambers + 2 cross-tier fault tunnels at Genesis. # [ALIFE-V8-ECOTONE]"""
+        """Seed all 6 adjacent L1 Ecotone chambers + 4 same-tier L2 cross-links + 2 cross-tier faults. # [ALIFE-V8.1-ECOTONE]"""
         l1_by_biome: dict[str, FolderRecord] = {}
         l2_by_biome: dict[str, FolderRecord] = {}
         for f in cache.folders.values():
@@ -57,14 +79,24 @@ class CorridorManager:
                 l2_by_biome[f.biome] = f
 
         created = 0
-        ecotone_pairs = (("RUNG", "BIEN"), ("SAMAC", "TUYET"), ("DAM", "HANG"))
-        for b1, b2 in ecotone_pairs:
+        # 6 adjacent L1 pairs around the spatial ring -> 6 intermediate Ecotone transitional chambers
+        ring = list(BIOMES)
+        for idx, b1 in enumerate(ring):
+            b2 = ring[(idx + 1) % len(ring)]
             f1, f2 = l1_by_biome.get(b1), l1_by_biome.get(b2)
             if f1 and f2 and self.open_ecotone_bridge(cache, tick, src_fid=f1.folder_id, dst_fid=f2.folder_id) is not None:
                 created += 1
 
-        cross_pairs = (("RUNG", "HANG"), ("BIEN", "SAMAC"))
-        for b1, b2 in cross_pairs:
+        # 4 same-tier L2↔L2 adjacent cross-biome bridges
+        for b1, b2 in (("RUNG", "BIEN"), ("BIEN", "SAMAC"), ("SAMAC", "HANG"), ("DAM", "TUYET")):
+            f1, f2 = l2_by_biome.get(b1), l2_by_biome.get(b2)
+            if f1 and f2 and self.open_cross_tier_tunnel(
+                cache, tick, src_fid=f1.folder_id, dst_fid=f2.folder_id, bridge_type="SAME_TIER", creator="GEOLOGY"
+            ) is not None:
+                created += 1
+
+        # 2 long-range cross-tier geological fault shafts
+        for b1, b2 in (("RUNG", "HANG"), ("BIEN", "TUYET")):
             f1, f2 = l1_by_biome.get(b1), l2_by_biome.get(b2)
             if f1 and f2 and self.open_cross_tier_tunnel(cache, tick, src_fid=f1.folder_id, dst_fid=f2.folder_id) is not None:
                 created += 1
@@ -78,12 +110,11 @@ class CorridorManager:
         src_fid: str | None = None,
         dst_fid: str | None = None,
     ) -> CorridorRecord | None:
-        """Create an intermediate ECOTONE chamber connecting two independent biomes. # [ALIFE-V8-ECOTONE]"""
-        active_cnt = sum(1 for c in cache.corridors.values() if c.is_active)
-        if active_cnt >= MAX_ACTIVE_CORRIDORS:
+        """Create an intermediate ECOTONE chamber prioritizing spatially adjacent & same-tier biomes. # [ALIFE-V8.1-ECOTONE]"""
+        if sum(1 for c in cache.corridors.values() if c.is_active) >= MAX_ACTIVE_CORRIDORS:
             return None
 
-        src, dst = self._pick_cross_biome_pair(cache, src_fid, dst_fid)
+        src, dst = self._pick_weighted_pair(cache, src_fid, dst_fid, require_diff_biome=True, max_level=3, prefer_same_tier=True)
         if src is None or dst is None or self._has_pair(cache, src.folder_id, dst.folder_id):
             return None
 
@@ -101,7 +132,8 @@ class CorridorManager:
             return None
 
         cid = self._next_corridor_id()
-        mix = f"{src.biome}↔{dst.biome}"
+        tier_tag = f"L{src.level}↔L{dst.level} " if src.level == dst.level else f"L{src.level}⇄L{dst.level} "
+        mix = f"{tier_tag}{src.biome}↔{dst.biome}"
         cor = CorridorRecord(
             corridor_id=cid,
             src_folder_id=src.folder_id,
@@ -124,12 +156,7 @@ class CorridorManager:
             "bridge_type": "CROSS_BIOME",
         })
         if tick > 0:
-            cache.log_event(
-                tick,
-                "CORRIDOR",
-                "INFO",
-                f"Mở vùng chuyển tiếp Ecotone {mix} ({eco_folder.folder_id})",
-            )
+            cache.log_event(tick, "CORRIDOR", "INFO", f"Mở vùng giao thoa Ecotone liền kề {mix} ({eco_folder.folder_id})")
         return cor
 
     def open_cross_tier_tunnel(
@@ -142,26 +169,28 @@ class CorridorManager:
         bridge_type: str = "CROSS_TIER",
         creator: str = "GEOLOGY",
     ) -> CorridorRecord | None:
-        """Open a direct cross-tier or bio-excavated corridor bridging distinct depth layers. # [ALIFE-V8-ECOTONE]"""
-        active_cnt = sum(1 for c in cache.corridors.values() if c.is_active)
-        if active_cnt >= MAX_ACTIVE_CORRIDORS:
+        """Open a direct same-tier cross-biome link or cross-tier geological/bio-excavated tunnel. # [ALIFE-V8.1-ECOTONE]"""
+        if sum(1 for c in cache.corridors.values() if c.is_active) >= MAX_ACTIVE_CORRIDORS:
             return None
-        src, dst = self._pick_cross_tier_pair(cache, src_fid, dst_fid)
+        prefer_same = bridge_type in ("SAME_TIER", "BIO_EXCAVATED")
+        src, dst = self._pick_weighted_pair(cache, src_fid, dst_fid, require_diff_biome=True, max_level=5, prefer_same_tier=prefer_same)
         if src is None or dst is None or src.folder_id == dst.folder_id:
             return None
         if self._has_pair(cache, src.folder_id, dst.folder_id):
             return None
 
+        eff_type = "SAME_TIER" if (bridge_type == "CROSS_TIER" and src.level == dst.level) else bridge_type
         cid = self._next_corridor_id()
-        mix = f"L{src.level} {src.biome}⇄L{dst.level} {dst.biome}"
+        arrow = "↔" if src.level == dst.level else "⇄"
+        mix = f"L{src.level} {src.biome}{arrow}L{dst.level} {dst.biome}"
         cor = CorridorRecord(
             corridor_id=cid,
             src_folder_id=src.folder_id,
             dst_folder_id=dst.folder_id,
             ecotone_folder_id="",
-            bridge_type=bridge_type,
+            bridge_type=eff_type,
             biome_mix=mix,
-            stability=95 if bridge_type == "BIO_EXCAVATED" else 100,
+            stability=96 if eff_type in ("SAME_TIER", "BIO_EXCAVATED") else 100,
             flux_count=0,
             created_tick=tick,
             is_active=1,
@@ -173,10 +202,15 @@ class CorridorManager:
             "folder_id": src.folder_id,
             "src_folder": src.folder_id,
             "dst_folder": dst.folder_id,
-            "bridge_type": bridge_type,
+            "bridge_type": eff_type,
         })
         if tick > 0:
-            lbl = "đào thông hầm chéo sinh học" if bridge_type == "BIO_EXCAVATED" else "hình thành hành lang xuyên tầng"
+            if eff_type == "SAME_TIER":
+                lbl = "hình thành liên kết chéo cùng tầng"
+            elif eff_type == "BIO_EXCAVATED":
+                lbl = "đào thông hầm chéo sinh học"
+            else:
+                lbl = "hình thành hành lang xuyên tầng"
             cache.log_event(tick, "CORRIDOR", "INFO", f"Đã {lbl}: {mix} ({creator})")
         return cor
 
@@ -187,26 +221,32 @@ class CorridorManager:
         species_hash: str,
         tick: int,
     ) -> CorridorRecord | None:
-        """Allow burrowing creatures in L2-L5 to breach sideways into an independent biome/tier. # [ALIFE-V8-ECOTONE]"""
+        """Weighted breach prioritizing spatially adjacent & SAME-LEVEL caves (16x affinity!). # [ALIFE-V8.1-ECOTONE]"""
         if src_folder.level < 2 or len(cache.corridors) >= MAX_ACTIVE_CORRIDORS:
             return None
-        cands = [
-            f for f in cache.folders.values()
-            if f.folder_id != src_folder.folder_id
-            and f.parent_id != src_folder.folder_id
-            and src_folder.parent_id != f.folder_id
-            and (f.biome != src_folder.biome or abs(f.level - src_folder.level) >= 2)
-            and not self._has_pair(cache, src_folder.folder_id, f.folder_id)
-        ]
+        cands: list[FolderRecord] = []
+        weights: list[float] = []
+        for f in cache.folders.values():
+            if f.folder_id == src_folder.folder_id or f.biome == ECOTONE_BIOME:
+                continue
+            if f.parent_id == src_folder.folder_id or src_folder.parent_id == f.folder_id:
+                continue
+            if f.biome == src_folder.biome and abs(f.level - src_folder.level) < 2:
+                continue
+            if self._has_pair(cache, src_folder.folder_id, f.folder_id):
+                continue
+            cands.append(f)
+            weights.append(compute_proximity_weight(src_folder, f))
         if not cands:
             return None
-        target = self.rng.choice(cands)
+        target = self.rng.choices(cands, weights=weights, k=1)[0]
+        btype = "SAME_TIER" if target.level == src_folder.level else "BIO_EXCAVATED"
         return self.open_cross_tier_tunnel(
             cache,
             tick,
             src_fid=src_folder.folder_id,
             dst_fid=target.folder_id,
-            bridge_type="BIO_EXCAVATED",
+            bridge_type=btype,
             creator=species_hash or "EXCAVATOR",
         )
 
@@ -230,7 +270,7 @@ class CorridorManager:
         return removed
 
     def maintain_corridors(self, cache: WorldMemoryCache, tick: int, *, enabled: bool = True) -> dict[str, int]:
-        """Diffuse pheromones across corridors, update stability & spawn new geological faults. # [ALIFE-V8-ECOTONE]"""
+        """Diffuse pheromones across bridges & organically sprout proximity/same-tier cross-links. # [ALIFE-V8.1-ECOTONE]"""
         pruned = self.prune_orphans(cache)
         if not enabled:
             return {"pruned": pruned, "diffused": 0, "spawned": 0}
@@ -245,7 +285,6 @@ class CorridorManager:
                 cache.remove_corridor(cid)
                 pruned += 1
                 continue
-            # Diffuse pheromone gradients smoothly across linked folders so scents guide migration
             mid = cache.folders.get(cor.ecotone_folder_id) if cor.ecotone_folder_id else None
             nodes = [f_src, mid, f_dst] if mid is not None else [f_src, f_dst]
             max_p = max(n.pheromone for n in nodes)
@@ -255,64 +294,66 @@ class CorridorManager:
                         self.biomes.add_pheromone(cache, n.folder_id, 1)
                         diffused += 1
 
-            # Myco roots anchor corridors; totally unused old non-protected tunnels slowly weather
             has_myco = any(
                 any(eid in cache.entities and cache.entities[eid].ext == "myco" for eid in cache.folder_entities.get(n.folder_id, ()))
                 for n in nodes
             )
             if has_myco:
                 cor.stability = min(100, cor.stability + 2)
-                cache.upsert_corridor(cor)
-            elif cor.flux_count == 0 and (tick - cor.created_tick) > 250 and cor.bridge_type != "CROSS_BIOME":
+                cache.dirty_corridors.add(cid)
+            elif cor.flux_count == 0 and (tick - cor.created_tick) > 260 and cor.bridge_type not in ("CROSS_BIOME", "SAME_TIER"):
                 cor.stability -= 5
                 if cor.stability <= 0:
                     cache.remove_corridor(cid)
                     pruned += 1
                 else:
-                    cache.upsert_corridor(cor)
+                    cache.dirty_corridors.add(cid)
 
         spawned = 0
         active_cnt = sum(1 for c in cache.corridors.values() if c.is_active)
-        if tick > 0 and tick % 200 == 0 and active_cnt < 12 and len(cache.folders) >= 12:
-            if self.rng.random() < 0.45:
+        if tick > 0 and tick % 60 == 0 and active_cnt < 26 and len(cache.folders) >= 14:
+            roll = self.rng.random()
+            if roll < 0.58:
+                if self.open_cross_tier_tunnel(cache, tick, bridge_type="SAME_TIER", creator="PROXIMITY_RESONANCE") is not None:
+                    spawned += 1
+            elif roll < 0.82:
                 if self.open_ecotone_bridge(cache, tick) is not None:
                     spawned += 1
-            elif self.open_cross_tier_tunnel(cache, tick) is not None:
+            elif self.open_cross_tier_tunnel(cache, tick, bridge_type="CROSS_TIER", creator="GEOLOGY") is not None:
                 spawned += 1
         return {"pruned": pruned, "diffused": diffused, "spawned": spawned}
 
-    def _pick_cross_biome_pair(
+    def _pick_weighted_pair(
         self,
         cache: WorldMemoryCache,
         src_fid: str | None,
         dst_fid: str | None,
+        *,
+        require_diff_biome: bool,
+        max_level: int,
+        prefer_same_tier: bool,
     ) -> tuple[FolderRecord | None, FolderRecord | None]:
         if src_fid and dst_fid:
             return cache.folders.get(src_fid), cache.folders.get(dst_fid)
-        non_eco = [f for f in cache.folders.values() if f.biome != ECOTONE_BIOME and f.level <= 3]
-        if len(non_eco) < 2:
+        pool = [f for f in cache.folders.values() if f.biome != ECOTONE_BIOME and f.level <= max_level]
+        if len(pool) < 2:
             return None, None
-        self.rng.shuffle(non_eco)
-        for i, a in enumerate(non_eco):
-            for b in non_eco[i + 1 :]:
-                if a.biome != b.biome and not self._has_pair(cache, a.folder_id, b.folder_id):
-                    return a, b
-        return None, None
-
-    def _pick_cross_tier_pair(
-        self,
-        cache: WorldMemoryCache,
-        src_fid: str | None,
-        dst_fid: str | None,
-    ) -> tuple[FolderRecord | None, FolderRecord | None]:
-        if src_fid and dst_fid:
-            return cache.folders.get(src_fid), cache.folders.get(dst_fid)
-        all_f = [f for f in cache.folders.values() if f.biome != ECOTONE_BIOME]
-        if len(all_f) < 2:
+        # Sample up to 24 folders to keep O(1) fast even at 160 caves
+        if len(pool) > 24:
+            pool = self.rng.sample(pool, 24)
+        pairs: list[tuple[FolderRecord, FolderRecord]] = []
+        weights: list[float] = []
+        for i, a in enumerate(pool):
+            for b in pool[i + 1 :]:
+                if require_diff_biome and a.biome == b.biome:
+                    continue
+                if self._has_pair(cache, a.folder_id, b.folder_id):
+                    continue
+                w = compute_proximity_weight(a, b)
+                if not prefer_same_tier and a.level != b.level:
+                    w *= 1.8
+                pairs.append((a, b))
+                weights.append(w)
+        if not pairs:
             return None, None
-        self.rng.shuffle(all_f)
-        for i, a in enumerate(all_f):
-            for b in all_f[i + 1 :]:
-                if abs(a.level - b.level) >= 1 and a.biome != b.biome and not self._has_pair(cache, a.folder_id, b.folder_id):
-                    return a, b
-        return None, None
+        return self.rng.choices(pairs, weights=weights, k=1)[0]

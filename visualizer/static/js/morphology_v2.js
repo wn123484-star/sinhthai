@@ -78,6 +78,56 @@
       }
     }
 
+    // v8.1 12-Organ Micro-Anatomy: CRISPR Hex Shield, Fins, Antennae, Orbiting Plasmids # [ALIFE-V8.1-MORPH]
+    if (m.crispr_shield) {
+      const hr = Math.max(rx, ry) + 6.2;
+      ctx.beginPath();
+      for (let h = 0; h < 6; h++) {
+        const ha = (Math.PI / 3) * h + timeSec * 0.4;
+        const hx = Math.cos(ha) * hr, hy = Math.sin(ha) * hr;
+        if (h === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.58)";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    if (m.has_fins) {
+      ctx.fillStyle = m.secondary_color;
+      ctx.globalAlpha = 0.55;
+      const finWave = Math.sin(timeSec * 5.2 + x * 0.05) * ry * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.2, -ry * 0.85);
+      ctx.quadraticCurveTo(-rx * 0.9, -ry * 1.55 + finWave, -rx * 0.8, -ry * 0.6);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.2, ry * 0.85);
+      ctx.quadraticCurveTo(-rx * 0.9, ry * 1.55 - finWave, -rx * 0.8, ry * 0.6);
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+    }
+    if (m.antennae) {
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.0;
+      const aw = Math.sin(timeSec * 4.2) * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(rx * 0.55, -ry * 0.55);
+      ctx.quadraticCurveTo(rx * 1.1, -ry * 1.35, rx * 1.35, -ry * 1.0 + aw);
+      ctx.moveTo(rx * 0.55, ry * 0.55);
+      ctx.quadraticCurveTo(rx * 1.1, ry * 1.35, rx * 1.35, ry * 1.0 - aw);
+      ctx.stroke();
+    }
+    if ((m.plasmid_rings || 0) > 0 && showGlow) {
+      const pa = timeSec * 1.8 + x * 0.03;
+      const pr = Math.max(rx, ry) + 4.5;
+      ctx.beginPath();
+      ctx.arc(Math.cos(pa) * pr, Math.sin(pa) * pr, 2.0, 0, Math.PI * 2);
+      ctx.strokeStyle = "#e879f9";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+
     // Armor ring + antitoxin halo (emergent attributes)
     if (m.antitoxin_halo) {
       ctx.beginPath();
@@ -107,10 +157,43 @@
     ctx.strokeStyle = m.secondary_color;
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(2, radius * 0.34), 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.28 + (m.core_brightness || 0.5) * 0.52})`;
-    ctx.fill();
+    // Ploidy multi-nuclei (1n / 2n / 3n) + Pathway organelle color + Epistasis Star # [ALIFE-V8.1-MORPH]
+    const nuc = Math.max(1, Math.min(3, m.nuclei_count || 1));
+    const orgCol = m.organelle_color || "#ffffff";
+    if (nuc === 1) {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2, radius * 0.34), 0, Math.PI * 2);
+      ctx.fillStyle = orgCol;
+      ctx.globalAlpha = 0.45 + (m.core_brightness || 0.5) * 0.45;
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+    } else {
+      for (let ni = 0; ni < nuc; ni++) {
+        const na = (Math.PI * 2 * ni) / nuc + timeSec * 0.4;
+        ctx.beginPath();
+        ctx.arc(Math.cos(na) * rx * 0.25, Math.sin(na) * ry * 0.25, Math.max(1.5, radius * 0.21), 0, Math.PI * 2);
+        ctx.fillStyle = orgCol;
+        ctx.globalAlpha = 0.85;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1.0;
+    }
+    if (m.epistasis_star) {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(1.4, radius * 0.16), 0, Math.PI * 2);
+      ctx.fillStyle = "#fde047";
+      ctx.fill();
+    }
+    if ((m.photophores || 0) >= 2 && showGlow) {
+      ctx.fillStyle = "#9efeff";
+      const phN = Math.min(4, m.photophores);
+      for (let pi = 0; pi < phN; pi++) {
+        const pa = (Math.PI * 2 * pi) / phN + 0.5;
+        ctx.beginPath();
+        ctx.arc(Math.cos(pa) * rx * 0.62, Math.sin(pa) * ry * 0.62, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Trophic mouthpart
     if (m.mouth_type === "predator_fangs") {

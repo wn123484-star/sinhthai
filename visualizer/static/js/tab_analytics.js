@@ -186,8 +186,8 @@
       if (ecoKpis) {
         ecoKpis.innerHTML = `
           <div class="mini-stat"><span>Vùng Giao Thoa (Ecotone)</span><strong>${cs.ecotone_bridges ?? 0} cầu</strong></div>
-          <div class="mini-stat"><span>Hầm Xuyên Tầng</span><strong>${cs.cross_tier_tunnels ?? 0} hầm</strong></div>
-          <div class="mini-stat"><span>Đào Thông Sinh Học</span><strong>${cs.bio_excavated_tunnels ?? 0} hầm</strong></div>
+          <div class="mini-stat"><span>Liên Kết Chéo Cùng Tầng</span><strong>${cs.same_tier_bridges ?? 0} cầu</strong></div>
+          <div class="mini-stat"><span>Hầm Xuyên Tầng / Đào Thông</span><strong>${cs.cross_tier_tunnels ?? 0} • ${cs.bio_excavated_tunnels ?? 0}</strong></div>
           <div class="mini-stat"><span>Tổng Lưu Lượng Vượt Cầu</span><strong>${cs.corridor_flux_total ?? 0} lượt</strong></div>
           <div class="mini-stat"><span>Chuyển Gen Ngang (HGT)</span><strong>${cs.hgt_transfers_total ?? 0} ca</strong></div>
           <div class="mini-stat"><span>Plasmid .plsm Đang Sống</span><strong>${cs.plsm_live_count ?? 0} bào tử</strong></div>

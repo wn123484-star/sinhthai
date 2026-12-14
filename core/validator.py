@@ -19,7 +19,19 @@ EXT_PATTERN = re.compile(r"^[a-z]{4}$")
 CHECKSUM_SUFFIX_RE = re.compile(rb',"checksum":"([0-9a-f]{64})"\}\Z')
 CORE_EXTENSIONS = frozenset({"cell", "food", "dung", "pher", "virx", "flor", "seed", "myco", "vent", "plsm"})
 INERT_SEED_EXTENSIONS = frozenset({"dfhd", "toxn", "bone", "alga", "nect", "crys", "spor", "biof"})
-FOOD_SUBTYPES = ("ALGA", "NECT", "CRYS", "SPOR", "BIOF", "HERB", "MYCO", "MINR")
+FOOD_SUBTYPES = (
+    "ALGA", "NECT", "CRYS", "SPOR", "BIOF", "HERB", "MYCO", "MINR",
+    "PLNK", "THER", "HUMS", "POLL", "CHIT", "SYMB",
+)
+BIOME_FOOD_POOL: dict[str, tuple[str, ...]] = {
+    "RUNG": ("NECT", "POLL", "HUMS", "HERB"),
+    "BIEN": ("ALGA", "PLNK", "CHIT", "BIOF"),
+    "DAM": ("ALGA", "HUMS", "MYCO", "BIOF"),
+    "HANG": ("CRYS", "MINR", "THER", "CHIT"),
+    "SAMAC": ("CRYS", "SPOR", "MINR", "POLL"),
+    "TUYET": ("SPOR", "THER", "PLNK", "CRYS"),
+    "ECOTONE": ("BIOF", "SYMB", "POLL", "PLNK", "MYCO"),
+}
 BIOME_FOOD_SUBTYPE: dict[str, str] = {
     "RUNG": "NECT",
     "BIEN": "ALGA",

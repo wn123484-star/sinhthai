@@ -15,6 +15,53 @@ PHER_SUFFIX_RE = re.compile(r"_P(\d{2})$")
 TOPO_COST_VERTICAL = 1
 TOPO_COST_HORIZONTAL = 2
 
+# Base micro-chemistry per biome: (temp_c, ph_x10, salinity_pct, mineral_idx, oxygen_idx) # [ALIFE-V8.1-CHEM]
+BIOME_BASE_CHEM: dict[str, tuple[int, int, int, int, int]] = {
+    "RUNG": (24, 68, 8, 48, 88),
+    "BIEN": (14, 79, 86, 62, 76),
+    "SAMAC": (43, 74, 42, 72, 64),
+    "HANG": (11, 61, 18, 92, 48),
+    "DAM": (22, 54, 34, 58, 56),
+    "TUYET": (-11, 70, 22, 36, 72),
+    "ECOTONE": (20, 70, 44, 70, 82),
+}
+
+
+def compute_cave_chemistry(
+    biome: str,
+    level: int,
+    *,
+    flora_cnt: int = 0,
+    vent_cnt: int = 0,
+    dung_cnt: int = 0,
+    inert_cnt: int = 0,
+    dug_by: str = "",
+) -> dict[str, int]:
+    """Pure-integer cave geochemistry profile shaped by biome, depth, Ecotone blend & biota. # [ALIFE-V8.1-CHEM]"""
+    t, ph, sal, minr, oxy = BIOME_BASE_CHEM.get(biome, (20, 70, 30, 50, 70))
+    if biome == "ECOTONE" and dug_by.startswith("ECO_"):
+        parts = dug_by.split("_")
+        if len(parts) >= 3 and parts[1] in BIOME_BASE_CHEM and parts[2] in BIOME_BASE_CHEM:
+            a, b = BIOME_BASE_CHEM[parts[1]], BIOME_BASE_CHEM[parts[2]]
+            t = (a[0] + b[0]) // 2
+            ph = (a[1] + b[1]) // 2
+            sal = (a[2] + b[2]) // 2
+            minr = max(a[3], b[3])
+            oxy = (a[4] + b[4]) // 2 + 4
+    depth_shift = max(0, int(level) - 1)
+    temp_c = max(-25, min(68, t + (depth_shift * 3 if biome == "HANG" else -depth_shift * 2) + min(18, vent_cnt * 6)))
+    ph_x10 = max(35, min(95, ph + min(6, flora_cnt * 2) - min(12, (dung_cnt // 8) + (inert_cnt // 12))))
+    salinity = max(0, min(100, sal + (depth_shift * 2 if biome == "BIEN" else 0)))
+    mineral = max(10, min(100, minr + depth_shift * 6 + min(15, vent_cnt * 5 + inert_cnt // 5)))
+    oxygen = max(15, min(100, oxy - depth_shift * 7 + min(18, flora_cnt * 5) - min(15, dung_cnt // 10)))
+    return {
+        "temp_c": int(temp_c),
+        "ph_x10": int(ph_x10),
+        "salinity": int(salinity),
+        "mineral": int(mineral),
+        "oxygen": int(oxygen),
+    }
+
 
 class BiomeManager:
     """Manages hierarchical L1-L5 directories, pheromone suffixes, collapse, and pruning. # [ALIFE-T015]"""

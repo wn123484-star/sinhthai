@@ -107,6 +107,24 @@
       const ploidyLbl = genInfo.ploidy === 3 ? "Tam bội (3n)" : (genInfo.ploidy === 2 ? "Lưỡng bội (2n)" : "Đơn bội (1n)");
       const regChips = Object.entries(genInfo.reg_switches || dna.reg_switches || {}).map(([rk, rv]) => `<span class="op-chip">${escHtml(rk)} → ${escHtml(rv)}</span>`).join("") || `<span class="muted">Chưa kích hoạt công tắc GRN</span>`;
       const synChips = (genInfo.active_synergies || []).map((s) => `<span class="synergy-chip" title="${escHtml(s.desc_vi || "")}">✨ ${escHtml(s.name_vi)}</span>`).join("") || `<span class="muted">Chưa đạt tổ hợp hợp lực Epistasis</span>`;
+      const organChips = (genInfo.organs_vi || []).map((o) => `<span class="ecotone-pill">${escHtml(o)}</span>`).join("") || `<span class="muted">Tế bào sơ cấp</span>`;
+      const AXIS_LABELS = [
+        ["armor_defense", "🛡️ Phòng thủ & Giáp"],
+        ["predation_offense", "⚔️ Khí giới Săn mồi"],
+        ["sensory_acuity", "👁️ Giác quan & Định vị"],
+        ["cognition_gci", "🧠 Thần kinh & GCI"],
+        ["metabolism_efficiency", "⚡ Chuyển hóa & Dự trữ"],
+        ["immunity_detox", "🧪 Miễn dịch & Khử độc"],
+        ["ecotone_mobility", "🌐 Vượt Hành lang & Đào"],
+        ["hgt_plasticity", "🧬 HGT Plasmid & Biểu sinh"],
+        ["extremophile_resilience", "❄️ Kháng Khắc nghiệt"],
+        ["symbiosis_social", "🌿 Cộng sinh & Xã hội"],
+      ];
+      const axesObj = genInfo.axes || {};
+      const axisBars = AXIS_LABELS.map(([ak, lbl]) => {
+        const v = Number(axesObj[ak] || 0);
+        return `<div style="display:flex;flex-direction:column;gap:2px;font-size:11px"><div style="display:flex;justify-content:space-between"><span>${lbl}</span><b>${v}/100</b></div><div class="prog-track" style="height:5px"><div class="prog-fill" style="width:${Math.min(100, v)}%"></div></div></div>`;
+      }).join("");
       const digestChips = (dna.digest || []).map((d) => `<span class="op-chip">${escHtml(d)}</span>`).join("");
       const traitEntries = Object.entries(dna.traits || {}).filter(([, v]) => Number(v) > 0);
       const traitChips = traitEntries.length
@@ -152,6 +170,13 @@
             <div class="kv-item"><span>Phòng thủ Hóa sinh</span><strong>${toxText}</strong></div>
             <div class="kv-item"><span>Cha × Mẹ / Miễn dịch</span><strong>${escHtml(e.parent_m)} × ${escHtml(e.parent_f)} • ${e.infected_until_tick > e.updated_tick ? "Nhiễm .virx" : "Khỏe"}</strong></div>
           </div>
+        </div>
+
+        <div class="insp-card">
+          <strong>🔬 10 Trục Sinh Lý &amp; Giải Phẫu Cơ Quan</strong>
+          <div class="muted">Ổ sinh thái tối ưu: <strong>${escHtml(genInfo.niche_vi || "Đa sinh cảnh")}</strong></div>
+          <div class="chip-row">${organChips}</div>
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px">${axisBars}</div>
         </div>
 
         <div class="insp-card">
@@ -210,8 +235,10 @@
       const optHtml = genes.map((g) => `<option value="${escHtml(g.gene_id)}">${escHtml(g.custom_name)} (${escHtml(global.GodEyeApi.ROLE_VI[g.trophic_role] || g.trophic_role)})</option>`).join("");
 
       const corList = data.corridors || [];
+      const chem = data.chemistry || {};
+      const corTypeVi = (t) => t === "CROSS_BIOME" ? "Giao Thoa" : (t === "SAME_TIER" ? "Cùng tầng" : (t === "BIO_EXCAVATED" ? "Đào thông" : "Xuyên tầng"));
       const corHtml = corList.length
-        ? corList.map((c) => `<span class="ecotone-pill">🌐 ${escHtml(c.bridge_type)} • ${escHtml(c.biome_mix)} • Ổn định ${c.stability}% • Lưu lượng ${c.flux_count}</span>`).join("")
+        ? corList.map((c) => `<span class="ecotone-pill">🌐 ${corTypeVi(c.bridge_type)} • ${escHtml(c.biome_mix)} • Ổn định ${c.stability}% • Lưu lượng ${c.flux_count}</span>`).join("")
         : `<span class="muted">Chưa nối hành lang chéo nào</span>`;
 
       renderInspectorMessage(`
@@ -221,14 +248,16 @@
           <div class="kv-grid">
             <div class="kv-item"><span>Sức chứa tệp</span><strong>${f.file_count} / 500</strong></div>
             <div class="kv-item"><span>Tín hiệu Pheromone</span><strong>_P${String(f.pheromone).padStart(2, "0")}</strong></div>
+            <div class="kv-item"><span>Nhiệt độ / Độ pH</span><strong>${chem.temp_c ?? 20}°C • pH ${((chem.ph_x10 ?? 70) / 10).toFixed(1)}</strong></div>
+            <div class="kv-item"><span>Độ mặn / Khoáng / Oxy</span><strong>${chem.salinity ?? 30}% • M${chem.mineral ?? 50} • O₂ ${chem.oxygen ?? 70}%</strong></div>
             <div class="kv-item"><span>Kiến tạo bởi</span><strong>${escHtml(f.dug_by_species || "GENESIS")}</strong></div>
             <div class="kv-item"><span>Khởi tạo tại Tick</span><strong>${f.created_tick || 0}</strong></div>
             <div class="kv-item"><span>Sinh vật / Dưỡng chất / Plasmid</span><strong>${bd.cell || 0} .cell • ${bd.food || 0} .food • ${bd.plsm || 0} .plsm</strong></div>
             <div class="kv-item"><span>Sinh quyển (.flor/.myco/.vent/.seed)</span><strong>${bd.flor || 0} • ${bd.myco || 0} • ${bd.vent || 0} • ${bd.seed || 0}</strong></div>
             <div class="kv-item"><span>Phân rã / Thực khuẩn / Khoáng trơ</span><strong>${bd.dung || 0} • ${bd.virx || 0} • ${bd.inert || 0}</strong></div>
+            <div class="kv-item"><span>Tổng năng lượng sinh cảnh</span><strong>${data.total_energy || 0}</strong></div>
           </div>
-          <div class="kv-item"><span>Tổng năng lượng sinh cảnh</span><strong>${data.total_energy || 0}</strong></div>
-          <strong>🌐 Hành Lang Giao Thoa &amp; Xuyên Tầng Đang Kết Nối</strong>
+          <strong>🌐 Hành Lang Giao Thoa, Cùng Tầng &amp; Xuyên Tầng Đang Kết Nối</strong>
           <div class="chip-row">${corHtml}</div>
         </div>
         <div class="insp-card">
