@@ -32,13 +32,15 @@ class ClimateManager:
         self.current_season: str = "SPRING"
         self.forced_season: str | None = None
         self.forced_until_tick: int = 0
+        self.cycle_override: int | None = None
 
     def update(self, tick: int) -> ClimateModifiers:
         if self.forced_season and tick <= self.forced_until_tick:
             self.current_season = self.forced_season
         else:
             self.forced_season = None
-            cycle = max(1, self.settings.ecology.climate_cycle_ticks)
+            raw_cycle = self.cycle_override if self.cycle_override is not None else self.settings.ecology.climate_cycle_ticks
+            cycle = max(1, int(raw_cycle))
             idx = (tick // cycle) % len(SEASON_ORDER)
             self.current_season = SEASON_ORDER[idx]
         return SEASON_PROFILES[self.current_season]

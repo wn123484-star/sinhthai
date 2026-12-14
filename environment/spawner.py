@@ -97,6 +97,8 @@ class Spawner:
         self.ledger = ledger
         self.rng = rng
         self.food_spawn_override: int | None = None
+        self.food_energy_override: int | None = None
+        self.virx_interval_override: int | None = None
 
     def genesis(
         self,
@@ -225,7 +227,7 @@ class Spawner:
     ) -> tuple[int, int]:
         """Compute adaptive food packet count/cave and energy density from live biomass & starvation pressure. # [ALIFE-V3-SPAWN]"""
         eco = self.settings.ecology
-        base_e = self.settings.physics.default_food_energy
+        base_e = int(self.food_energy_override) if self.food_energy_override is not None else self.settings.physics.default_food_energy
         per_biome = self.food_spawn_override if self.food_spawn_override is not None else eco.food_spawn_per_biome
         if per_biome <= 0:
             return 0, base_e
@@ -239,22 +241,22 @@ class Spawner:
         food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
         avg_e = (sum(c.energy for c in live_cells) // max(1, n_cells)) if n_cells else base_e
 
-        # v5.0 Mega-Biosphere Carrying Capacity: sustains 500-900+ concurrent living organisms naturally
-        soft_file_guard = int(self.settings.ice_age_trigger_files * 0.80)
-        target_food = max(460, min(1450, n_herb * 2 + 320))
+        # v7.0 Multi-Thousand Mega-Biosphere Carrying Capacity (1,000-4,000+ living cells cleanly < 19k Ice Age) # [ALIFE-V7-SCALE]
+        soft_file_guard = int(self.settings.ice_age_trigger_files * 0.82)
+        target_food = max(720, min(3000, n_herb * 2 + 520))
         if food_now >= target_food or len(cache.entities) >= soft_file_guard:
             return 0, base_e
 
         hunger_boost = 0
         energy_bonus = 0
-        if n_herb < 40 or food_now < max(220, n_herb * 2) or (n_cells > 0 and avg_e < 120):
+        if n_herb < 60 or food_now < max(320, n_herb * 2) or (n_cells > 0 and avg_e < 120):
             hunger_boost = 1
             energy_bonus = 20
-        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(260, n_herb * 2):
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(360, n_herb * 2):
             hunger_boost = 1
             energy_bonus = 15
-        cap_pkt = 4 if len(cache.entities) < int(soft_file_guard * 0.68) else 2
-        return min(cap_pkt, base_count + hunger_boost), min(185, base_e + energy_bonus)
+        cap_pkt = 5 if len(cache.entities) < int(soft_file_guard * 0.68) else 2
+        return min(cap_pkt, base_count + hunger_boost), min(350, base_e + energy_bonus)
 
     def _reachable_active_folders(self, cache: WorldMemoryCache) -> tuple[list[FolderRecord], list[FolderRecord]]:
         """Return (occupied_caves, reachable_frontier_caves) so resources never strand in dead zones. # [ALIFE-V3-SPAWN]"""
@@ -308,7 +310,7 @@ class Spawner:
                     if eid in cache.entities and ".food" in cache.entities[eid].get_dna().get("digest", [])
                 )
                 food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
-                cave_quota = min(22, max(10, len(pool) // 2))
+                cave_quota = min(36, max(14, len(pool) // 2))
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
                     sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
@@ -352,10 +354,11 @@ class Spawner:
                     if sub_folder.file_count < 420:
                         self._spawn_single_matter(cache, sub_folder, "dung", 145, tick, is_init=False, subtype="CARR")
 
-        # Kill-the-Winner Red Queen .virx spawning: targets overcrowded single-species caves & DAM (capped at 24) # [ALIFE-V6-REDQUEEN]
-        if tick >= 60 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
+        # Kill-the-Winner Red Queen .virx spawning (respects live virx_interval_override; capped at 48) # [ALIFE-V7-REDQUEEN]
+        eff_virx_iv = self.virx_interval_override if self.virx_interval_override is not None else eco.virx_spawn_interval
+        if tick >= 60 and eff_virx_iv > 0 and tick % eff_virx_iv == 0:
             virx_now = sum(1 for e in cache.entities.values() if e.ext == "virx" and not e.is_dead)
-            if virx_now < 24 and total_files + food_added < self.settings.max_files:
+            if virx_now < 48 and total_files + food_added < self.settings.max_files:
                 pool_v = occupied if occupied else frontier
                 target = max(pool_v, key=lambda f: f.file_count + (40 if f.biome == "DAM" else 0))
                 if self._spawn_single_matter(cache, target, "virx", 0, tick, is_init=False, subtype="PHAG"):

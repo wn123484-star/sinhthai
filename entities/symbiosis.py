@@ -9,10 +9,10 @@ from core.warden import CapacityDeniedError
 from entities.base_matter import make_matter_record
 
 
-MAX_WORLD_MYCO = 48
-MAX_WORLD_VENTS = 18
-MYCO_MAX_ENERGY = 420
-VENT_MAX_ENERGY = 460
+MAX_WORLD_MYCO = 72
+MAX_WORLD_VENTS = 28
+MYCO_MAX_ENERGY = 460
+VENT_MAX_ENERGY = 500
 VENT_BIOMES = frozenset({"BIEN", "HANG", "SAMAC", "TUYET"})
 MYCO_BIOMES = frozenset({"DAM", "HANG", "RUNG"})
 
@@ -146,8 +146,8 @@ def _step_mycelium(
         # Bud energy-rich .food_MYCO spores inside deep L2-L5 & damp caves (delta == 0!)
         if (
             myc.energy >= 185
-            and local_foods < 32
-            and food_total < 1480
+            and local_foods < 42
+            and food_total < 3000
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):

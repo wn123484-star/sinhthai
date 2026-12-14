@@ -9,7 +9,7 @@ from typing import Any
 from core.config import PhysicsConfig
 from core.state_db import EntityRecord, FolderRecord, WorldMemoryCache, generate_cell_filename
 from core.validator import fast_dumps, sign_payload, validate_extension
-from entities.traits_catalog import TRAIT_LIMITS_64
+from entities.traits_catalog import TRAIT_LIMITS_320, aggregate_trait_effects
 
 
 VALID_BRAIN_OPS = (
@@ -28,6 +28,8 @@ VALID_BRAIN_OPS = (
     "SHARE_KIN",
     "TEND_FLORA",
     "REST",
+    "FORAGE_MEMORY",
+    "SIGNAL_ALARM",
     "IF_HUNGRY",
     "IF_READY",
     "IF_DANGER",
@@ -35,21 +37,37 @@ VALID_BRAIN_OPS = (
     "IF_CROWDED",
     "IF_PHER_FOOD",
     "IF_PHER_WARN",
+    "IF_INJURED",
+    "IF_RICH_CAVE",
+    "IF_ALONE",
+    "IF_DEEP",
 )
 
-CONDITIONAL_GATES = frozenset({"IF_HUNGRY", "IF_READY", "IF_DANGER", "IF_NO_FOOD", "IF_CROWDED", "IF_PHER_FOOD", "IF_PHER_WARN"})
-SMART_ACTION_OPS = frozenset({"SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST"})
+CONDITIONAL_GATES = frozenset({
+    "IF_HUNGRY", "IF_READY", "IF_DANGER", "IF_NO_FOOD", "IF_CROWDED",
+    "IF_PHER_FOOD", "IF_PHER_WARN", "IF_INJURED", "IF_RICH_CAVE", "IF_ALONE", "IF_DEEP",
+})
+SMART_ACTION_OPS = frozenset({"SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST", "FORAGE_MEMORY", "SIGNAL_ALARM"})
 FUNCTIONAL_MOTIFS = frozenset({
     ("IF_HUNGRY", "EAT"),
     ("IF_HUNGRY", "SEEK_FOOD"),
+    ("IF_HUNGRY", "FORAGE_MEMORY"),
     ("IF_HUNGRY", "HUNT_PREY"),
+    ("IF_INJURED", "FLEE_PREDATOR"),
+    ("IF_INJURED", "REST"),
     ("IF_READY", "REPRODUCE"),
     ("IF_READY", "SHARE_KIN"),
     ("IF_DANGER", "FLEE_PREDATOR"),
+    ("IF_DANGER", "SIGNAL_ALARM"),
     ("IF_DANGER", "EMIT_PHEROMONE"),
     ("IF_PHER_WARN", "FLEE_PREDATOR"),
     ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
+    ("IF_RICH_CAVE", "REPRODUCE"),
+    ("IF_RICH_CAVE", "EMIT_PHEROMONE"),
+    ("IF_ALONE", "FOLLOW_PHEROMONE"),
+    ("IF_DEEP", "DIG"),
     ("IF_NO_FOOD", "SEEK_FOOD"),
+    ("IF_NO_FOOD", "FORAGE_MEMORY"),
     ("IF_NO_FOOD", "HUNT_PREY"),
     ("IF_NO_FOOD", "MOVE_DOWN"),
     ("IF_NO_FOOD", "MOVE_UP"),
@@ -62,7 +80,7 @@ FUNCTIONAL_MOTIFS = frozenset({
 })
 
 VISION_BMR_COST = {0: 0, 1: 0, 2: 0, 3: 1}
-TRAIT_LIMITS: dict[str, int] = dict(TRAIT_LIMITS_64)
+TRAIT_LIMITS: dict[str, int] = dict(TRAIT_LIMITS_320)
 
 
 def normalize_traits(raw_traits: Any) -> dict[str, int]:
@@ -101,15 +119,12 @@ def compute_cognitive_iq(dna: dict[str, Any]) -> int:
             motif_hits += 1
     coop_bonus = (6 if "SHARE_KIN" in smart else 0) + (6 if "TEND_FLORA" in smart else 0)
     traits = normalize_traits(dna.get("traits"))
-    neural_bonus = (
-        int(traits.get("memory_trace", 0)) * 4
-        + int(traits.get("epigenetic_memory", 0)) * 4
-        + int(traits.get("neural_plasticity", 0)) * 3
-        + int(traits.get("echolocation", 0)) * 3
-        + int(traits.get("signal_grammar", 0)) * 3
-        + int(traits.get("optic_fovea", 0)) * 2
+    prof = aggregate_trait_effects(traits)
+    neural_bonus = min(
+        18,
+        prof.iq_bonus * 2 + prof.epigenetic_mem * 2 + prof.neural_plast * 2 + prof.vision_deep + prof.signal_gram * 2 + prof.vision_all,
     )
-    iq = vision * 8 + min(26, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(14, coop_bonus + neural_bonus)
+    iq = vision * 8 + min(26, len(gates) * 7) + min(28, len(smart) * 6) + min(20, motif_hits * 6) + min(18, coop_bonus + neural_bonus)
     return max(0, min(100, int(iq)))
 
 
@@ -177,11 +192,11 @@ def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
     digest = dna.get("digest") or ()
     toxic_cost = 1 if dna.get("toxic_hash") else 0
     traits = normalize_traits(dna.get("traits"))
-    trait_cost = min(3, sum(traits.values()) // 6) + (1 if traits.get("armor", 0) >= 3 else 0)
+    trait_cost = min(3, sum(traits.values()) // 12) + (1 if traits.get("armor", 0) >= 3 else 0)
 
-    logical_len = 80 + len(brain) * 14 + len(digest) * 10 + len(traits) * 18
-    complexity_cost = min(2, logical_len // 180)
-    brain_cost = min(2, len(brain) // 5)
+    logical_len = 80 + len(brain) * 14 + len(digest) * 10 + len(traits) * 16
+    complexity_cost = min(2, logical_len // 220)
+    brain_cost = min(2, len(brain) // 6)
     ap_cost = (max_ap - 1) // 2
     eff_cost = max(0, (eff_pct - 45) // 35)
     digest_cost = max(0, (len(digest) - 2) // 3)

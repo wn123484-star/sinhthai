@@ -244,7 +244,7 @@ class GodEyeQueries:
             params: list[Any] = [limit]
         else:
             sparse_fids = [f["folder_id"] for f in folders if 0 < int(f.get("file_count", 0)) <= 25]
-            inc_cells = (total_live <= recorded_total + 500) and (int(summary["metrics"].get("cells", 0)) <= min(2200, (limit * 2) // 3))
+            inc_cells = (total_live <= recorded_total + 500) and (int(summary["metrics"].get("cells", 0)) <= min(3600, (limit * 2) // 3))
             pri_parts: list[str] = []
             pri_params: list[Any] = []
             if sparse_fids:
@@ -322,7 +322,7 @@ class GodEyeQueries:
         raw_cur.row_factory = None
         entities = raw_cur.execute(sql_ent, params).fetchall()
         frame = {
-            "version": "6.0.0-alife",
+            "version": "7.0.0-alife",
             "controls": controls,
             "metrics": summary["metrics"],
             "folders": summary["folders"],
@@ -460,33 +460,36 @@ class GodEyeQueries:
             if sh:
                 live_pops[sh] = p
 
-        # 2. Load ALL living species + top recent/high-fitness confirmed species + ancestor closure
+        # 2. Load ALL living species + UNLIMITED-DEPTH ancestor chain via SQLite Recursive CTE! # [ALIFE-V7-PHYLO]
         by_hash: dict[str, dict[str, Any]] = {}
-        if live_pops:
-            ph = ",".join("?" for _ in live_pops)
-            for r in conn.execute(f"SELECT * FROM species_registry WHERE species_hash IN ({ph})", list(live_pops.keys())).fetchall():
-                by_hash[str(r["species_hash"])] = dict(r)
+        seed_hashes: list[str] = list(live_pops.keys())
         for r in conn.execute(
             "SELECT * FROM species_registry WHERE last_seen_tick >= ? AND is_confirmed = 1 "
-            "ORDER BY (population > 0) DESC, fitness_score DESC, last_seen_tick DESC LIMIT 160",
+            "ORDER BY (population > 0) DESC, fitness_score DESC, last_seen_tick DESC LIMIT 180",
             (cutoff,),
         ).fetchall():
-            by_hash.setdefault(str(r["species_hash"]), dict(r))
+            sh = str(r["species_hash"])
+            by_hash[sh] = dict(r)
+            seed_hashes.append(sh)
 
-        for _ in range(16):
-            missing = list({
-                str(rec["parent_species_hash"])
-                for rec in by_hash.values()
-                if rec.get("parent_species_hash") and str(rec["parent_species_hash"]) not in by_hash
-            })
-            if not missing:
-                break
-            ph = ",".join("?" for _ in missing[:160])
-            fetched = conn.execute(f"SELECT * FROM species_registry WHERE species_hash IN ({ph})", missing[:160]).fetchall()
-            if not fetched:
-                break
-            for r in fetched:
+        seed_unique = list(dict.fromkeys(h for h in seed_hashes if h))
+        if seed_unique:
+            ph = ",".join("?" for _ in seed_unique)
+            cte_sql = (
+                f"WITH RECURSIVE anc(sh) AS ("
+                f"  SELECT species_hash FROM species_registry WHERE species_hash IN ({ph}) "
+                f"  UNION "
+                f"  SELECT s.parent_species_hash FROM species_registry s "
+                f"  JOIN anc a ON s.species_hash = a.sh "
+                f"  WHERE s.parent_species_hash IS NOT NULL AND s.parent_species_hash != '' "
+                f"    AND s.parent_species_hash != s.species_hash"
+                f") "
+                f"SELECT s.* FROM species_registry s JOIN anc a ON s.species_hash = a.sh"
+            )
+            for r in conn.execute(cte_sql, seed_unique).fetchall():
                 by_hash[str(r["species_hash"])] = dict(r)
+        total_rec_row = conn.execute("SELECT COUNT(*) AS cnt FROM species_registry").fetchone()
+        total_recorded_species = int(total_rec_row["cnt"]) if total_rec_row else len(by_hash)
 
         # Include newly emerged living micro-strains & fetch 1 sample generation per living species via idx_entities_species
         live_gen: dict[str, int] = {}
@@ -541,34 +544,42 @@ class GodEyeQueries:
             "window_end_tick": max_tick,
             "live_cells_total": live_total,
             "live_species_count": len(live_pops),
+            "total_recorded_species": total_recorded_species,
             "max_tree_depth": max_depth,
             "species": nodes,
         }
 
     @staticmethod
     def _assign_lineage_depths(by_hash: dict[str, dict[str, Any]], nodes: list[dict[str, Any]]) -> int:
-        """Compute topological depth (0 = founder, 1..N downward) for Top-Down Vertical Cladogram. # [ALIFE-V6-PHYLO]"""
+        """Compute unlimited topological depth (0 = founder, 1..N downward) & descendant counts. # [ALIFE-V7-PHYLO]"""
         memo: dict[str, int] = {}
-
-        def _depth(h: str, seen: set[str]) -> int:
-            if h in memo:
-                return memo[h]
-            rec = by_hash.get(h)
-            if rec is None:
-                return 0
-            p = str(rec.get("parent_species_hash") or "")
-            if not p or p == h or p not in by_hash or p in seen:
-                memo[h] = 0
-                return 0
-            seen.add(h)
-            d = _depth(p, seen) + 1
-            memo[h] = d
-            return d
+        child_counts: dict[str, int] = {}
+        for item in nodes:
+            p = str(item.get("parent_species_hash") or "")
+            if p and p != item["species_hash"] and p in by_hash:
+                child_counts[p] = child_counts.get(p, 0) + 1
 
         max_d = 0
         for item in nodes:
-            d = _depth(str(item["species_hash"]), set())
+            h = str(item["species_hash"])
+            if h not in memo:
+                path: list[str] = []
+                cur = h
+                seen: set[str] = set()
+                while cur and cur not in memo and cur not in seen:
+                    seen.add(cur)
+                    path.append(cur)
+                    rec = by_hash.get(cur)
+                    p = str(rec.get("parent_species_hash") or "") if rec else ""
+                    if not p or p == cur or p not in by_hash:
+                        break
+                    cur = p
+                base = memo.get(cur, 0) if (cur in memo) else 0
+                for step_i, node_h in enumerate(reversed(path)):
+                    memo[node_h] = base + step_i + (1 if (cur in memo and cur != node_h) else 0)
+            d = memo[h]
             item["tree_depth"] = d
+            item["direct_children"] = child_counts.get(h, 0)
             if d > max_d:
                 max_d = d
         return max_d

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>A-Life GodEye Studio v6.0 — Sinh Quyển Tiến Hóa Mở 64 Thuộc Tính</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6.0.0" />
+  <title>A-Life GodEye Studio v7.0 — Siêu Tiến Hóa 320 Thuộc Tính &amp; Phả Hệ Toàn Màn Hình</title>
+  <link rel="stylesheet" href="/static/styles.css?v=7.0.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -13,7 +13,7 @@
       <div class="brand-cluster">
         <div class="brand-orb" aria-hidden="true">🧬</div>
         <div>
-          <h1 class="brand-title">A-Life GodEye <span id="brand-ver" class="ver-pill">v6.0</span></h1>
+          <h1 class="brand-title">A-Life GodEye <span id="brand-ver" class="ver-pill">v7.0</span></h1>
           <div class="ws-line">
             <span id="ws-dot" class="dot offline"></span>
             <span id="ws-status">Đang kết nối...</span>
@@ -52,10 +52,11 @@
 
       <div class="quick-actions">
         <button id="btn-pause-resume" class="btn-ctl primary" title="Tạm dừng hoặc tiếp tục vòng lặp vũ trụ">⏸️ Tạm dừng</button>
-        <div class="speed-group" title="Tốc độ bước Tick của Engine">
+        <div class="speed-group" title="Tốc độ bước Tick của Engine (lưu bền vững qua reload &amp; chạy ngầm)">
           <button class="btn-spd active" data-speed="1">1x</button>
           <button class="btn-spd" data-speed="5">5x</button>
           <button class="btn-spd" data-speed="20">20x</button>
+          <button class="btn-spd" data-speed="50">50x</button>
         </div>
         <button id="btn-quick-food" class="btn-ctl accent" title="Rải thêm 35 gói thức ăn .food xuống các hang">🌧️ Thả thức ăn</button>
         <button id="btn-theme-toggle" class="btn-icon" title="Chuyển chế độ Giao diện Sáng (Đĩa Petri) / Tối (Vũ Trụ)" aria-label="Đổi chế độ Sáng Tối">
@@ -155,10 +156,10 @@
       <section id="tab-lineage" class="tab-panel">
         <div class="panel-scroll">
           <div class="lineage-grid">
-            <div class="glass-card span-2">
+            <div class="glass-card span-2" id="lineage-tree-card">
               <div class="card-head">
                 <div>
-                  <h2>🌳 Cây Phát Sinh Chủng Loại Chiều Sâu (Thủy Tổ ↓ Nhánh Đột Biến)</h2>
+                  <h2>🌳 Cây Phát Sinh Chủng Loại Không Giới Hạn Chiều Sâu (Thủy Tổ ↓ Đột Biến)</h2>
                   <div id="lineage-live-summary" class="muted">Đang đồng bộ quần thể sống theo thời gian thực...</div>
                 </div>
                 <div class="toolbar">
@@ -167,6 +168,14 @@
                     <option value="living_only">🟢 Chỉ loài đang sống</option>
                     <option value="full_tree">🌳 Toàn bộ cây (kể cả tuyệt chủng)</option>
                   </select>
+                  <select id="lineage-guild-filter" class="sel-input" title="Lọc theo bậc dinh dưỡng trên cây">
+                    <option value="all">Tất cả bậc</option>
+                    <option value="herbivore">🌿 Ăn cỏ</option>
+                    <option value="predator">⚔️ Ăn thịt</option>
+                    <option value="scavenger">♻️ Dọn xác</option>
+                    <option value="waste_eater">💎 Lọc cơ chất</option>
+                  </select>
+                  <label class="chk-pill" title="Thu gọn chuỗi trung gian tuyệt chủng chỉ có 1 nhánh con để cây gọn và dễ đọc"><input type="checkbox" id="chk-tree-compact" checked /> Gộp chuỗi đơn</label>
                   <input id="lineage-search" class="txt-input" placeholder="Tìm tên loài, mã hash, thuộc tính..." />
                   <select id="lineage-filter" class="sel-input">
                     <option value="alive">Đang sống</option>
@@ -176,7 +185,8 @@
                   <button id="btn-tree-zin" class="btn-mini" title="Phóng to cây phả hệ">+</button>
                   <button id="btn-tree-zout" class="btn-mini" title="Thu nhỏ cây phả hệ">−</button>
                   <button id="btn-tree-fit" class="btn-mini" title="Căn vừa toàn bộ cây phả hệ">⟲</button>
-                  <button id="btn-tree-expand" class="btn-mini" title="Mở rộng / thu gọn chiều cao khung cây phả hệ">⤢</button>
+                  <button id="btn-tree-focus-alive" class="btn-mini" title="Bay tới các loài đang sống">✨</button>
+                  <button id="btn-tree-fullscreen" class="btn-ctl primary" title="Mở Chế Độ Toàn Màn Hình Phả Hệ Thông Minh (Esc để thoát)">⛶ Toàn màn hình</button>
                   <button id="btn-compare-clear" class="btn-ctl">Xóa so sánh</button>
                 </div>
               </div>
@@ -185,11 +195,23 @@
                 <span><i class="lg-dot pred"></i> Nhánh Ăn thịt</span>
                 <span><i class="lg-dot scav"></i> Nhánh Dọn xác</span>
                 <span><i class="lg-dot" style="background:#c084fc"></i> Nhánh Lọc cơ chất</span>
-                <span class="muted">• Chiều sâu phát sinh từ trên xuống (Thủy tổ ↓ Tầng con) • Kéo chuột di chuyển, cuộn thu phóng, nhấp nút để xem hồ sơ</span>
+                <span class="halo-legend">✨ Vòng hào quang sáng = Loài đang sống</span>
+                <span class="muted">• Bố cục ổn định không nhảy loạn • Kéo di chuyển, cuộn thu phóng, nhấp nút xem hồ sơ chi tiết</span>
               </div>
-              <canvas id="lineage-canvas" class="viz-canvas tree-canvas"></canvas>
+              <div class="tree-stage-wrap" id="lineage-stage-wrap">
+                <canvas id="lineage-canvas" class="viz-canvas tree-canvas"></canvas>
+                <canvas id="lineage-minimap" class="tree-minimap" width="176" height="120" title="Bản đồ tổng quan toàn bộ cây phả hệ (nhấp để dịch chuyển)"></canvas>
+                <button id="btn-tree-exit-fs" class="btn-ctl danger fs-exit-btn hidden">✕ Thoát Toàn Màn Hình (Esc)</button>
+                <aside id="tree-detail-drawer" class="tree-detail-drawer hidden">
+                  <div class="drawer-head">
+                    <h3>🔬 Hồ Sơ Chi Tiết Loài</h3>
+                    <button id="btn-close-tree-drawer" class="btn-mini" aria-label="Đóng">✕</button>
+                  </div>
+                  <div id="tree-detail-body" class="drawer-body"></div>
+                </aside>
+              </div>
               <div id="lineage-dossier" class="dossier-bar">
-                <span class="muted">Nhấp hoặc rê chuột vào bất kỳ nút loài nào trên Cây Phát Sinh để xem hồ sơ phân loại, đột biến mới so với tổ tiên và chỉ số IQ tiến hóa.</span>
+                <span class="muted">Nhấp vào bất kỳ nút loài nào trên Cây Phát Sinh để mở Hồ Sơ Chi Tiết (tổ tiên, đột biến, IQ, 320 thuộc tính, chuỗi não Brain &amp; cấy nhanh vào vũ trụ).</span>
               </div>
               <div id="lineage-species-grid" class="species-chip-grid"></div>
             </div>
@@ -254,8 +276,18 @@
             <div class="glass-card"><h3>🧠 Top 5 Chuỗi Bản Năng Brain Thống Trị</h3><div id="top-brains-list" class="brains-list"></div></div>
             <div class="glass-card span-2">
               <div class="card-head">
-                <h3>🧬 Bản Đồ 64 Thuộc Tính Tiến Hóa (8 Nhóm Sinh Học Chuyên Sâu)</h3>
-                <span id="traits-atlas-badge" class="pill-ok">0 / 64 thuộc tính đã bùng phát</span>
+                <div>
+                  <h3>🧬 Bản Đồ 320 Thuộc Tính Tiến Hóa (16 Nhóm Sinh Học Chuyên Sâu)</h3>
+                  <span id="traits-atlas-badge" class="pill-ok">0 / 320 thuộc tính đã bùng phát</span>
+                </div>
+                <div class="toolbar">
+                  <input id="traits-atlas-search" class="txt-input" placeholder="Tìm thuộc tính (vd: Giáp, Nọc, Ký ức...)" />
+                  <select id="traits-atlas-filter" class="sel-input">
+                    <option value="all">Tất cả 320 thuộc tính</option>
+                    <option value="active">✨ Chỉ thuộc tính đang biểu hiện</option>
+                    <option value="dormant">💤 Chưa bùng phát</option>
+                  </select>
+                </div>
               </div>
               <div id="traits-atlas-grid" class="traits-atlas-grid"></div>
             </div>
@@ -343,10 +375,13 @@
             </div>
 
             <div class="glass-card">
-              <h3>🌦️ Điều Khiển Khí Hậu, Thiên Tai &amp; Tham Số Sống (Lưu Bền Vững)</h3>
+              <h3>🌦️ Trung Tâm Thiết Lập Môi Trường, Thiên Tai &amp; Tham Số Sống (Lưu Bền Vững)</h3>
               <div id="admin-controls-status" class="ctrl-lock-badge">Đang đồng bộ trạng thái điều khiển từ máy chủ...</div>
               <div class="btn-grid">
-                <button id="btn-adm-food" class="btn-ctl accent">🌧️ Mưa thức ăn (+40)</button>
+                <button id="btn-adm-food" class="btn-ctl accent">🌧️ Mưa thức ăn (+60)</button>
+                <button id="btn-adm-cambrian" class="btn-ctl primary">🌋 Bùng Nổ Kỷ Cambri (+16)</button>
+                <button id="btn-adm-flora-wave" class="btn-ctl accent">🌿 Sóng Thực Vật .flor (+12)</button>
+                <button id="btn-adm-virus-wave" class="btn-ctl warn">🦠 Xả Dịch .virx (+10)</button>
                 <button id="btn-adm-selftest" class="btn-ctl primary">🔬 Bắt đầu Tự Kiểm Thử</button>
                 <button id="btn-adm-mutant" class="btn-ctl accent">🧬 Thả Nhánh Ngẫu Nhiên</button>
                 <button id="btn-adm-revive" class="btn-ctl primary">🏆 Hồi Sinh Giống Ưu Tú</button>
@@ -358,12 +393,22 @@
                 <button id="btn-adm-ice" class="btn-ctl danger">🧊 Bật Kỷ Băng Hà</button>
                 <button id="btn-adm-ice-off" class="btn-ctl">☀️ Tắt Kỷ Băng Hà</button>
                 <button id="btn-adm-collapse" class="btn-ctl warn">💥 Đánh sập 1 hang</button>
+                <button id="btn-adm-reset-env" class="btn-ctl">♻️ Mặc định môi trường</button>
               </div>
-              <div class="live-tuning">
-                <label>Tốc độ nghỉ mỗi Tick (ms): <input id="inp-tune-delay" type="number" min="0" max="500" value="50" class="num-input" /></label>
-                <label>Tỷ lệ đột biến (%): <input id="inp-tune-mut" type="number" min="1" max="30" value="3" class="num-input" /></label>
-                <label>Gói thức ăn / hang: <input id="inp-tune-food" type="number" min="0" max="20" value="3" class="num-input" /></label>
-                <button id="btn-apply-tuning" class="btn-ctl primary">💾 Áp dụng tham số sống</button>
+              <div class="env-tuning-grid">
+                <label>Nhịp nghỉ Tick (ms): <input id="inp-tune-delay" type="number" min="0" max="2000" value="50" class="num-input" /></label>
+                <label>Tỷ lệ đột biến (%): <input id="inp-tune-mut" type="number" min="1" max="40" value="3" class="num-input" /></label>
+                <label>Gói thức ăn / hang: <input id="inp-tune-food" type="number" min="0" max="25" value="5" class="num-input" /></label>
+                <label>Năng lượng mỗi .food: <input id="inp-tune-food-e" type="number" min="50" max="350" value="150" class="num-input" /></label>
+                <label>Hệ số BMR toàn cầu (%): <input id="inp-tune-bmr" type="number" min="50" max="300" value="100" class="num-input" title="100% = chuẩn, 60% = thuận lợi bùng nổ, 200% = khắc nghiệt" /></label>
+                <label>Chu kỳ dịch .virx (ticks): <input id="inp-tune-virx" type="number" min="0" max="500" value="30" class="num-input" title="0 = tắt, 10 = đại dịch, 30 = tự nhiên" /></label>
+                <label>Chu kỳ đổi mùa (ticks): <input id="inp-tune-season" type="number" min="60" max="800" value="180" class="num-input" /></label>
+                <label>Trần hang tối đa: <input id="inp-tune-caves" type="number" min="24" max="160" value="128" class="num-input" /></label>
+              </div>
+              <div class="toolbar">
+                <label class="chk-pill"><input type="checkbox" id="chk-tune-micro" checked /> Áp lực vi khí hậu</label>
+                <label class="chk-pill"><input type="checkbox" id="chk-tune-autoreseed" /> Tự tái khởi sinh nếu tuyệt chủng</label>
+                <button id="btn-apply-tuning" class="btn-ctl primary">💾 Lưu &amp; Áp Dụng Môi Trường</button>
               </div>
             </div>
 
@@ -422,16 +467,16 @@
   <!-- Toast thông báo -->
   <div id="toast-box" class="toast-box"></div>
 
-  <!-- Modules v6 (cache-busted) -->
-  <script src="/static/js/theme.js?v=6.0.0"></script>
-  <script src="/static/js/api.js?v=6.0.0"></script>
-  <script src="/static/js/morphology_v2.js?v=6.0.0"></script>
-  <script src="/static/js/canvas_universe.js?v=6.0.0"></script>
-  <script src="/static/js/inspector.js?v=6.0.0"></script>
-  <script src="/static/js/tab_lineage.js?v=6.0.0"></script>
-  <script src="/static/js/tab_analytics.js?v=6.0.0"></script>
-  <script src="/static/js/tab_telemetry.js?v=6.0.0"></script>
-  <script src="/static/js/tab_admin.js?v=6.0.0"></script>
-  <script src="/static/app.js?v=6.0.0"></script>
+  <!-- Modules v7 (cache-busted) -->
+  <script src="/static/js/theme.js?v=7.0.0"></script>
+  <script src="/static/js/api.js?v=7.0.0"></script>
+  <script src="/static/js/morphology_v2.js?v=7.0.0"></script>
+  <script src="/static/js/canvas_universe.js?v=7.0.0"></script>
+  <script src="/static/js/inspector.js?v=7.0.0"></script>
+  <script src="/static/js/tab_lineage.js?v=7.0.0"></script>
+  <script src="/static/js/tab_analytics.js?v=7.0.0"></script>
+  <script src="/static/js/tab_telemetry.js?v=7.0.0"></script>
+  <script src="/static/js/tab_admin.js?v=7.0.0"></script>
+  <script src="/static/app.js?v=7.0.0"></script>
 </body>
 </html>

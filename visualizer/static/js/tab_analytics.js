@@ -77,10 +77,19 @@
   }
 
   class TabAnalytics {
+    constructor() {
+      this._lastData = null;
+      const search = document.getElementById("traits-atlas-search");
+      const filter = document.getElementById("traits-atlas-filter");
+      if (search) search.addEventListener("input", () => { if (this._lastData) this._renderTraitsAtlas(this._lastData); });
+      if (filter) filter.addEventListener("change", () => { if (this._lastData) this._renderTraitsAtlas(this._lastData); });
+    }
+
     async refresh() {
       try {
         await global.GodEyeApi.loadTraitsCatalog();
         const data = await global.GodEyeApi.getAnalytics();
+        this._lastData = data;
         this._renderSummary(data);
         this._renderTraitsAtlas(data);
         this._renderCharts(data);
@@ -165,11 +174,14 @@
       const grid = document.getElementById("traits-atlas-grid");
       const badge = document.getElementById("traits-atlas-badge");
       if (!grid) return;
-      const catalog = d.trait_catalog || global.GodEyeApi.getTraitsCatalogCached() || { total: 64, families: [], traits: [] };
+      const catalog = d.trait_catalog || global.GodEyeApi.getTraitsCatalogCached() || { total: 320, families: [], traits: [] };
       const counts = d.emergent_traits || {};
-      const total = Number(d.traits_catalog_total || catalog.total || 64);
+      const total = Number(d.traits_catalog_total || catalog.total || 320);
       const emerged = Object.keys(counts).length;
       if (badge) badge.textContent = `${emerged} / ${total} thuộc tính đang biểu hiện`;
+
+      const q = (document.getElementById("traits-atlas-search")?.value || "").toLowerCase().trim();
+      const mode = document.getElementById("traits-atlas-filter")?.value || "all";
 
       const byFam = new Map();
       for (const fam of (catalog.families || [])) {
@@ -180,9 +192,18 @@
         byFam.get(t.family).items.push(t);
       }
 
-      grid.innerHTML = Array.from(byFam.values()).map((grp) => {
+      const cards = [];
+      for (const grp of byFam.values()) {
         const activeInFam = grp.items.filter((t) => Number(counts[t.key] || 0) > 0).length;
-        const chips = grp.items.map((t) => {
+        const shown = grp.items.filter((t) => {
+          const cnt = Number(counts[t.key] || 0);
+          if (mode === "active" && cnt <= 0) return false;
+          if (mode === "dormant" && cnt > 0) return false;
+          if (q && !(`${t.name_vi} ${t.key} ${t.desc_vi} ${grp.label}`.toLowerCase().includes(q))) return false;
+          return true;
+        });
+        if (!shown.length) continue;
+        const chips = shown.map((t) => {
           const cnt = Number(counts[t.key] || 0);
           const title = `${t.name_vi} (${t.key}, tối đa Lv.${t.max_lvl}): ${t.desc_vi}`;
           if (cnt > 0) {
@@ -190,7 +211,7 @@
           }
           return `<span class="trait-chip-dormant" title="${title.replace(/"/g, "&quot;")}">${t.name_vi}</span>`;
         }).join("");
-        return `
+        cards.push(`
           <div class="trait-family-box">
             <div class="trait-family-head">
               <span>${grp.label}</span>
@@ -198,8 +219,9 @@
             </div>
             <div class="chip-row">${chips}</div>
           </div>
-        `;
-      }).join("");
+        `);
+      }
+      grid.innerHTML = cards.length ? cards.join("") : `<p class="muted">Không tìm thấy thuộc tính khớp bộ lọc hiện tại.</p>`;
     }
 
     _renderCharts(d) {
@@ -241,7 +263,7 @@
         ctx.fillRect(0, 0, dnaC.width, dnaC.height);
         const cx = d.dna_complexity || {};
         const emergedN = Object.keys(d.emergent_traits || {}).length;
-        const totT = Number(d.traits_catalog_total || 64);
+        const totT = Number(d.traits_catalog_total || 320);
         const bars = [
           { lbl: `Thị giác TB (${cx.avg_vision ?? 0}/3)`, pct: ((cx.avg_vision || 0) / 3) * 100, col: "#38bdf8" },
           { lbl: `Max AP TB (${cx.avg_max_ap ?? 1}/5)`, pct: ((cx.avg_max_ap || 0) / 5) * 100, col: "#34d399" },
@@ -270,9 +292,10 @@
         [
           { label: ".dung", color: "#f59e0b", get: (r) => r.dung_count },
           { label: "Rác trơ", color: "#c084fc", get: (r) => r.inert_count },
-          { label: ".virx", color: "#f43f5e", get: (r) => r.virx_count },
+          { label: ".virx (×10)", color: "#f43f5e", get: (r) => Number(r.virx_count || 0) * 10 },
         ],
-        hist
+        hist,
+        (row) => `Tick ${row.tick}: .dung=${row.dung_count}, Rác trơ=${row.inert_count}, .virx=${row.virx_count}`
       );
     }
   }

@@ -1,4 +1,4 @@
-// Tab 2: Top-Down Vertical Deep Cladogram (Phylogenetic Tree), Comparison, Gene Bank & Fossils [ALIFE-V6-PHYLO]
+// Tab 2: Zero-Jump Unlimited-Depth Vertical Cladogram, Radiant Living Halos, Fullscreen Studio & Clade Inspector [ALIFE-V7-PHYLO]
 (function (global) {
   "use strict";
 
@@ -9,12 +9,16 @@
       .replace(/>/g, "&gt;");
   }
 
+  function traitInfo(key) {
+    return global.GodEyeApi.getTraitInfo(key);
+  }
+
   function traitNameVi(key) {
-    return global.GodEyeApi.getTraitInfo(key).name_vi || key;
+    return traitInfo(key).name_vi || key;
   }
 
   function traitDescVi(key) {
-    return global.GodEyeApi.getTraitInfo(key).desc_vi || "";
+    return traitInfo(key).desc_vi || "";
   }
 
   function formatTraitChips(traitsObj) {
@@ -28,27 +32,38 @@
   class TabLineage {
     constructor() {
       this.treeCanvas = document.getElementById("lineage-canvas");
+      this.minimapCanvas = document.getElementById("lineage-minimap");
+      this.treeCard = document.getElementById("lineage-tree-card");
+      this.detailDrawer = document.getElementById("tree-detail-drawer");
+      this.detailBody = document.getElementById("tree-detail-body");
+
       this.speciesData = [];
+      this.speciesByHash = new Map();
       this.fossilsData = [];
       this.elitesData = [];
       this.liveCellsTotal = 0;
       this.liveSpeciesCount = 0;
+      this.totalRecordedSpecies = 0;
       this.maxTreeDepth = 0;
       this.compareList = [];
       this.selectedGeneIds = new Set();
 
-      // Interactive Top-Down Vertical Cladogram state
+      // Zero-Jump Stable Cladogram State
       this.scale = 1.0;
-      this.ox = 48;
-      this.oy = 28;
+      this.ox = 90;
+      this.oy = 30;
       this.dragging = false;
       this.dragMoved = false;
       this.lastMouse = { x: 0, y: 0 };
-      this.layoutNodes = []; // [{x, y, r, sp, depth}]
-      this.layoutEdges = []; // [{px, py, cx, cy, sp, alive}]
+      this.layoutNodes = []; // [{x, y, r, sp, depth, rawDepth}]
+      this.layoutEdges = []; // [{px, py, cx, cy, sp, alive, skipped}]
       this.hoveredHash = null;
       this.selectedHash = null;
       this._hasFittedOnce = false;
+      this._lastTopoKey = "";
+      this._haloPhase = 0;
+      this._lastHaloDraw = 0;
+      this._isFullscreen = false;
 
       this._bindControls();
       this._bindTreeInteractions();
@@ -59,12 +74,15 @@
       const search = document.getElementById("lineage-search");
       const filter = document.getElementById("lineage-filter");
       const treeMode = document.getElementById("lineage-tree-mode");
+      const guildFilter = document.getElementById("lineage-guild-filter");
+      const compactChk = document.getElementById("chk-tree-compact");
 
       if (treeMode && prefs.lineageTreeMode) treeMode.value = prefs.lineageTreeMode;
       if (filter && prefs.lineageFilter) filter.value = prefs.lineageFilter;
-      if (this.treeCanvas && prefs.treeExpanded) this.treeCanvas.classList.add("expanded");
+      if (guildFilter && prefs.lineageGuild) guildFilter.value = prefs.lineageGuild;
+      if (compactChk && typeof prefs.lineageCompact === "boolean") compactChk.checked = prefs.lineageCompact;
 
-      if (search) search.addEventListener("input", () => { this.renderSpeciesList(); this._rebuildAndDrawTree(false); });
+      if (search) search.addEventListener("input", () => { this.renderSpeciesList(); this._rebuildAndDrawTree(false, true); });
       if (filter) {
         filter.addEventListener("change", () => {
           global.GodEyeApi.saveUiPref("lineageFilter", filter.value);
@@ -74,18 +92,33 @@
       if (treeMode) {
         treeMode.addEventListener("change", () => {
           global.GodEyeApi.saveUiPref("lineageTreeMode", treeMode.value);
-          this._rebuildAndDrawTree(true);
+          this._rebuildAndDrawTree(true, true);
+        });
+      }
+      if (guildFilter) {
+        guildFilter.addEventListener("change", () => {
+          global.GodEyeApi.saveUiPref("lineageGuild", guildFilter.value);
+          this._rebuildAndDrawTree(true, true);
+        });
+      }
+      if (compactChk) {
+        compactChk.addEventListener("change", () => {
+          global.GodEyeApi.saveUiPref("lineageCompact", compactChk.checked);
+          this._rebuildAndDrawTree(true, true);
         });
       }
 
-      document.getElementById("btn-tree-zin")?.addEventListener("click", () => this._zoomTree(1.22));
-      document.getElementById("btn-tree-zout")?.addEventListener("click", () => this._zoomTree(0.82));
-      document.getElementById("btn-tree-fit")?.addEventListener("click", () => this._fitTreeToCanvas());
-      document.getElementById("btn-tree-expand")?.addEventListener("click", () => {
-        if (!this.treeCanvas) return;
-        const exp = this.treeCanvas.classList.toggle("expanded");
-        global.GodEyeApi.saveUiPref("treeExpanded", exp);
-        setTimeout(() => this._fitTreeToCanvas(), 220);
+      document.getElementById("btn-tree-zin")?.addEventListener("click", () => this._zoomTree(1.24));
+      document.getElementById("btn-tree-zout")?.addEventListener("click", () => this._zoomTree(0.80));
+      document.getElementById("btn-tree-fit")?.addEventListener("click", () => this._fitTreeToCanvas(false));
+      document.getElementById("btn-tree-focus-alive")?.addEventListener("click", () => this._fitTreeToCanvas(true));
+      document.getElementById("btn-tree-fullscreen")?.addEventListener("click", () => this._setFullscreen(!this._isFullscreen));
+      document.getElementById("btn-tree-exit-fs")?.addEventListener("click", () => this._setFullscreen(false));
+      document.getElementById("btn-close-tree-drawer")?.addEventListener("click", () => {
+        this.detailDrawer?.classList.add("hidden");
+      });
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && this._isFullscreen) this._setFullscreen(false);
       });
 
       const clearBtn = document.getElementById("btn-compare-clear");
@@ -169,6 +202,16 @@
       }
     }
 
+    _setFullscreen(enable) {
+      this._isFullscreen = Boolean(enable);
+      if (this.treeCard) this.treeCard.classList.toggle("is-fullscreen", this._isFullscreen);
+      const exitBtn = document.getElementById("btn-tree-exit-fs");
+      if (exitBtn) exitBtn.classList.toggle("hidden", !this._isFullscreen);
+      const fsBtn = document.getElementById("btn-tree-fullscreen");
+      if (fsBtn) fsBtn.textContent = this._isFullscreen ? "🗗 Thu nhỏ" : "⛶ Toàn màn hình";
+      setTimeout(() => this._fitTreeToCanvas(false), 60);
+    }
+
     _bindTreeInteractions() {
       const c = this.treeCanvas;
       if (!c) return;
@@ -203,6 +246,7 @@
           if (hit) {
             this.selectedHash = hit.sp.species_hash;
             this._renderDossier(hit.sp);
+            this._openDetailDrawer(hit.sp);
             this._renderTreeCanvas();
           }
         }
@@ -213,6 +257,22 @@
         const rect = c.getBoundingClientRect();
         this._zoomTree(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - rect.left, e.clientY - rect.top);
       }, { passive: false });
+
+      if (this.minimapCanvas) {
+        this.minimapCanvas.addEventListener("click", (e) => {
+          if (!this.layoutNodes.length || !this.treeCanvas) return;
+          const b = this._treeBounds();
+          const mRect = this.minimapCanvas.getBoundingClientRect();
+          const mx = (e.clientX - mRect.left) / mRect.width;
+          const my = (e.clientY - mRect.top) / mRect.height;
+          const wx = b.minX + mx * (b.maxX - b.minX);
+          const wy = b.minY + my * (b.maxY - b.minY);
+          const cRect = this.treeCanvas.getBoundingClientRect();
+          this.ox = cRect.width / 2 - wx * this.scale;
+          this.oy = cRect.height / 2 - wy * this.scale;
+          this._renderTreeCanvas();
+        });
+      }
     }
 
     _zoomTree(factor, cx, cy) {
@@ -222,29 +282,37 @@
       const py = cy !== undefined ? cy : rect.height / 2;
       const wx = (px - this.ox) / this.scale;
       const wy = (py - this.oy) / this.scale;
-      this.scale = Math.max(0.22, Math.min(2.8, this.scale * factor));
+      this.scale = Math.max(0.18, Math.min(3.2, this.scale * factor));
       this.ox = px - wx * this.scale;
       this.oy = py - wy * this.scale;
       this._renderTreeCanvas();
     }
 
-    _fitTreeToCanvas() {
+    _treeBounds(onlyAlive) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const src = onlyAlive ? this.layoutNodes.filter((n) => (n.sp.population || 0) > 0) : this.layoutNodes;
+      const list = src.length ? src : this.layoutNodes;
+      for (const n of list) {
+        minX = Math.min(minX, n.x - 96);
+        maxX = Math.max(maxX, n.x + 96);
+        minY = Math.min(minY, n.y - 44);
+        maxY = Math.max(maxY, n.y + 62);
+      }
+      if (!isFinite(minX)) return { minX: 0, maxX: 400, minY: 0, maxY: 300 };
+      return { minX, maxX, minY, maxY };
+    }
+
+    _fitTreeToCanvas(onlyAlive) {
       if (!this.treeCanvas || !this.layoutNodes.length) return;
       const rect = this.treeCanvas.getBoundingClientRect();
       const cw = Math.max(360, rect.width || 800);
-      const ch = Math.max(420, rect.height || 560);
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const n of this.layoutNodes) {
-        minX = Math.min(minX, n.x - 86);
-        maxX = Math.max(maxX, n.x + 86);
-        minY = Math.min(minY, n.y - 34);
-        maxY = Math.max(maxY, n.y + 56);
-      }
-      const bw = Math.max(240, maxX - minX);
-      const bh = Math.max(200, maxY - minY);
-      this.scale = Math.max(0.28, Math.min(1.18, Math.min((cw - 96) / bw, (ch - 36) / bh)));
-      this.ox = 72 + (cw - 84 - bw * this.scale) / 2 - minX * this.scale;
-      this.oy = 18 + (ch - 36 - bh * this.scale) / 2 - minY * this.scale;
+      const ch = Math.max(420, rect.height || 580);
+      const b = this._treeBounds(Boolean(onlyAlive));
+      const bw = Math.max(240, b.maxX - b.minX);
+      const bh = Math.max(180, b.maxY - b.minY);
+      this.scale = Math.max(0.24, Math.min(1.15, Math.min((cw - 110) / bw, (ch - 44) / bh)));
+      this.ox = 78 + (cw - 92 - bw * this.scale) / 2 - b.minX * this.scale;
+      this.oy = 22 + (ch - 44 - bh * this.scale) / 2 - b.minY * this.scale;
       this._renderTreeCanvas();
     }
 
@@ -254,15 +322,23 @@
       const wx = (clientX - rect.left - this.ox) / this.scale;
       const wy = (clientY - rect.top - this.oy) / this.scale;
       let best = null;
-      let bestD = 26 / Math.max(0.45, this.scale);
+      let bestD = 28 / Math.max(0.45, this.scale);
       for (const n of this.layoutNodes) {
         const d = Math.hypot(wx - n.x, wy - n.y);
-        if (d <= Math.max(bestD, n.r + 12)) {
+        if (d <= Math.max(bestD, n.r + 14)) {
           bestD = d;
           best = n;
         }
       }
       return best;
+    }
+
+    tickHalo(nowMs) {
+      if (!this.layoutNodes.length) return;
+      if (nowMs - this._lastHaloDraw < 45) return; // gentle ~22 FPS breathing halo (low CPU!)
+      this._lastHaloDraw = nowMs;
+      this._haloPhase = (nowMs * 0.0032) % (Math.PI * 2);
+      this._renderTreeCanvas();
     }
 
     async refresh() {
@@ -273,19 +349,20 @@
           global.GodEyeApi.getGeneBank(),
         ]);
         this.speciesData = tree.species || [];
+        this.speciesByHash = new Map(this.speciesData.map((s) => [s.species_hash, s]));
         this.fossilsData = tree.fossils || [];
         this.elitesData = tree.elites || [];
         this.liveCellsTotal = Number(tree.live_cells_total ?? 0);
         this.liveSpeciesCount = Number(tree.live_species_count ?? 0);
+        this.totalRecordedSpecies = Number(tree.total_recorded_species ?? this.speciesData.length);
         this.maxTreeDepth = Number(tree.max_tree_depth ?? 0);
 
         const sumEl = document.getElementById("lineage-live-summary");
         if (sumEl) {
-          const histTotal = this.speciesData.length;
-          sumEl.innerHTML = `Đồng bộ thời gian thực: <strong>${this.liveSpeciesCount} loài đang sống</strong> • <strong>${this.liveCellsTotal.toLocaleString("vi-VN")} cá thể sống</strong> • Chiều sâu phát sinh: <strong>${this.maxTreeDepth + 1} tầng</strong> (nạp ${histTotal} nút tổ tiên &amp; hậu duệ)`;
+          sumEl.innerHTML = `Toàn cục: <strong>${this.liveSpeciesCount} loài đang sống</strong> • <strong>${this.liveCellsTotal.toLocaleString("vi-VN")} cá thể sống</strong> • Chiều sâu không giới hạn: <strong>${this.maxTreeDepth + 1} tầng</strong> • Tổng lịch sử: <strong>${this.totalRecordedSpecies.toLocaleString("vi-VN")} dòng gen</strong>`;
         }
 
-        this._rebuildAndDrawTree(!this._hasFittedOnce);
+        this._rebuildAndDrawTree(!this._hasFittedOnce, false);
         this._hasFittedOnce = true;
         this.renderSpeciesList();
         this.renderCompare();
@@ -293,9 +370,12 @@
         this._renderElites();
         this._renderFossils();
 
-        if (this.selectedHash) {
-          const found = this.speciesData.find((s) => s.species_hash === this.selectedHash);
-          if (found) this._renderDossier(found);
+        if (this.selectedHash && this.speciesByHash.has(this.selectedHash)) {
+          const found = this.speciesByHash.get(this.selectedHash);
+          this._renderDossier(found);
+          if (this.detailDrawer && !this.detailDrawer.classList.contains("hidden")) {
+            this._openDetailDrawer(found);
+          }
         } else if (this.speciesData.length) {
           const topAlive = this.speciesData.find((s) => (s.population || 0) > 0) || this.speciesData[0];
           this._renderDossier(topAlive);
@@ -314,8 +394,19 @@
 
     _selectTreeNodes() {
       const mode = document.getElementById("lineage-tree-mode")?.value || "living_ancestors";
+      const guildF = document.getElementById("lineage-guild-filter")?.value || "all";
       const q = (document.getElementById("lineage-search")?.value || "").toLowerCase().trim();
-      const byHash = new Map(this.speciesData.map((s) => [s.species_hash, s]));
+      const byHash = this.speciesByHash;
+
+      const addAncestors = (startHash, setObj) => {
+        let p = startHash;
+        const guard = new Set();
+        while (p && byHash.has(p) && !guard.has(p)) {
+          guard.add(p);
+          setObj.add(p);
+          p = byHash.get(p).parent_species_hash;
+        }
+      };
 
       let pool = [];
       if (mode === "living_only") {
@@ -323,21 +414,20 @@
       } else if (mode === "living_ancestors") {
         const keep = new Set();
         for (const s of this.speciesData) {
-          if ((s.population || 0) > 0) {
-            keep.add(s.species_hash);
-            let p = s.parent_species_hash;
-            let hops = 0;
-            while (p && byHash.has(p) && !keep.has(p) && hops < 16) {
-              keep.add(p);
-              p = byHash.get(p).parent_species_hash;
-              hops += 1;
-            }
-          }
+          if ((s.population || 0) > 0) addAncestors(s.species_hash, keep);
         }
         pool = this.speciesData.filter((s) => keep.has(s.species_hash));
-        if (!pool.length) pool = this.speciesData.slice(0, 72);
+        if (!pool.length) pool = this.speciesData.slice(0, 80);
       } else {
-        pool = this.speciesData.slice(0, 160);
+        pool = this.speciesData.slice(0, 260);
+      }
+
+      if (guildF !== "all") {
+        const keepG = new Set();
+        for (const s of pool) {
+          if ((s.guild || s.diet_role) === guildF) addAncestors(s.species_hash, keepG);
+        }
+        pool = pool.filter((s) => keepG.has(s.species_hash));
       }
 
       if (q) {
@@ -345,24 +435,42 @@
         for (const s of pool) {
           const traitStr = Object.keys(s.traits || {}).map((k) => `${k} ${traitNameVi(k)}`).join(" ");
           const hay = `${s.name} ${s.species_hash} ${s.evo_tag || ""} ${traitStr}`.toLowerCase();
-          if (hay.includes(q)) {
-            keepQ.add(s.species_hash);
-            let p = s.parent_species_hash;
-            let hops = 0;
-            while (p && byHash.has(p) && hops < 16) {
-              keepQ.add(p);
-              p = byHash.get(p).parent_species_hash;
-              hops += 1;
-            }
-          }
+          if (hay.includes(q)) addAncestors(s.species_hash, keepQ);
         }
         pool = pool.filter((s) => keepQ.has(s.species_hash));
       }
       return pool;
     }
 
-    _rebuildAndDrawTree(autoFit) {
+    _rebuildAndDrawTree(autoFit, forceLayout) {
       const pool = this._selectTreeNodes();
+      const mode = document.getElementById("lineage-tree-mode")?.value || "living_ancestors";
+      const guildF = document.getElementById("lineage-guild-filter")?.value || "all";
+      const compactOn = document.getElementById("chk-tree-compact")?.checked !== false;
+      const topoKey = `${mode}|${guildF}|${compactOn ? 1 : 0}|${pool.map((s) => s.species_hash).sort().join(",")}`;
+
+      // ZERO-JUMP IN-PLACE REFRESH: if exact same species set is visible, update live stats/halos WITHOUT shifting coordinates! # [ALIFE-V7-PHYLO]
+      if (!forceLayout && !autoFit && topoKey === this._lastTopoKey && this.layoutNodes.length) {
+        for (const n of this.layoutNodes) {
+          const latest = this.speciesByHash.get(n.sp.species_hash);
+          if (latest) {
+            n.sp = latest;
+            const pop = Number(latest.population || 0);
+            n.r = pop > 0 ? Math.max(13, Math.min(25, 11 + Math.sqrt(pop) * 1.25)) : 8;
+          }
+        }
+        for (const e of this.layoutEdges) {
+          const latest = this.speciesByHash.get(e.sp.species_hash);
+          if (latest) {
+            e.sp = latest;
+            e.alive = Number(latest.population || 0) > 0;
+          }
+        }
+        this._renderTreeCanvas();
+        return;
+      }
+      this._lastTopoKey = topoKey;
+
       const byHash = new Map(pool.map((s) => [s.species_hash, s]));
       const children = new Map();
       const roots = [];
@@ -377,62 +485,95 @@
         }
       }
 
+      // Optional Linear Chain Compaction: collapse long dead 1-child chains cleanly (zero empty vertical poles!)
+      const visibleChildren = new Map();
+      const skippedMap = new Map(); // childHash -> count of compacted intermediate dead ancestors
+      const resolveChild = (node) => {
+        let cur = node;
+        let skipped = 0;
+        const guard = new Set();
+        while (compactOn && (cur.population || 0) <= 0 && !guard.has(cur.species_hash)) {
+          guard.add(cur.species_hash);
+          const kids = children.get(cur.species_hash) || [];
+          if (kids.length !== 1) break;
+          cur = kids[0];
+          skipped += 1;
+        }
+        return { target: cur, skipped };
+      };
+
       const guildOrder = { herbivore: 0, predator: 1, scavenger: 2, waste_eater: 3 };
-      const sortFn = (a, b) => {
+      // STABLE IMMUTABLE SORT (first_tick + species_hash — NEVER jumps when live population ticks!) # [ALIFE-V7-PHYLO]
+      const stableSort = (a, b) => {
         const ga = guildOrder[a.guild || a.diet_role] ?? 9;
         const gb = guildOrder[b.guild || b.diet_role] ?? 9;
         if (ga !== gb) return ga - gb;
-        if ((b.population || 0) !== (a.population || 0)) return (b.population || 0) - (a.population || 0);
-        return (a.first_tick || 0) - (b.first_tick || 0);
+        if ((a.first_tick || 0) !== (b.first_tick || 0)) return (a.first_tick || 0) - (b.first_tick || 0);
+        return String(a.species_hash).localeCompare(String(b.species_hash));
       };
-      roots.sort(sortFn);
-      for (const list of children.values()) list.sort(sortFn);
 
-      // TOP-DOWN VERTICAL CLADOGRAM LAYOUT (Founders at TOP, descendants cascading DOWNWARD!) # [ALIFE-V6-PHYLO]
-      const colStep = 152;
-      const rowStep = 132;
+      const buildCompacted = (sp) => {
+        const rawKids = (children.get(sp.species_hash) || []).slice().sort(stableSort);
+        const effKids = [];
+        for (const rk of rawKids) {
+          const { target, skipped } = resolveChild(rk);
+          effKids.push(target);
+          if (skipped > 0) skippedMap.set(target.species_hash, skipped);
+          buildCompacted(target);
+        }
+        visibleChildren.set(sp.species_hash, effKids);
+      };
+
+      roots.sort(stableSort);
+      for (const r of roots) buildCompacted(r);
+
+      // TOP-DOWN VERTICAL SUBTREE-WIDTH LAYOUT (0 overlap, balanced horizontal centering)
+      const colStep = 160;
+      const rowStep = 136;
       let nextLeafCol = 0;
       const nodeMap = new Map();
       const visited = new Set();
 
-      const placeVertical = (sp, depth) => {
+      const placeVertical = (sp, visualDepth) => {
         if (visited.has(sp.species_hash)) return nodeMap.get(sp.species_hash)?.x ?? 0;
         visited.add(sp.species_hash);
-        const kids = (children.get(sp.species_hash) || []).filter((k) => !visited.has(k.species_hash));
+        const kids = (visibleChildren.get(sp.species_hash) || []).filter((k) => !visited.has(k.species_hash));
         let x;
         if (!kids.length) {
           x = 120 + nextLeafCol * colStep;
           nextLeafCol += 1;
         } else {
-          const xs = kids.map((k) => placeVertical(k, depth + 1));
+          const xs = kids.map((k) => placeVertical(k, visualDepth + 1));
           x = (Math.min(...xs) + Math.max(...xs)) / 2;
         }
         const pop = Number(sp.population || 0);
-        const r = pop > 0 ? Math.max(12, Math.min(24, 10 + Math.sqrt(pop) * 1.3)) : 8;
-        const y = 64 + depth * rowStep;
-        nodeMap.set(sp.species_hash, { x, y, r, sp, depth });
+        const r = pop > 0 ? Math.max(13, Math.min(25, 11 + Math.sqrt(pop) * 1.25)) : 8;
+        const y = 64 + visualDepth * rowStep;
+        nodeMap.set(sp.species_hash, { x, y, r, sp, depth: visualDepth, rawDepth: Number(sp.tree_depth ?? visualDepth) });
         return x;
       };
 
       for (const r of roots) {
         placeVertical(r, 0);
-        nextLeafCol += 0.45; // clear gap between distinct founder clades
+        nextLeafCol += 0.45;
       }
 
       this.layoutNodes = Array.from(nodeMap.values());
       this.layoutEdges = [];
       for (const n of this.layoutNodes) {
-        const pHash = n.sp.parent_species_hash;
-        if (pHash && nodeMap.has(pHash)) {
-          const p = nodeMap.get(pHash);
+        const kids = visibleChildren.get(n.sp.species_hash) || [];
+        for (const k of kids) {
+          const cn = nodeMap.get(k.species_hash);
+          if (!cn) continue;
           this.layoutEdges.push({
-            px: p.x, py: p.y + p.r, cx: n.x, cy: n.y - n.r,
-            sp: n.sp,
-            alive: (n.sp.population || 0) > 0,
+            px: n.x, py: n.y + n.r, cx: cn.x, cy: cn.y - cn.r,
+            sp: cn.sp,
+            alive: (cn.sp.population || 0) > 0,
+            skipped: skippedMap.get(k.species_hash) || 0,
           });
         }
       }
-      if (autoFit) this._fitTreeToCanvas();
+      if (autoFit) this._fitTreeToCanvas(false);
       else this._renderTreeCanvas();
     }
 
@@ -442,7 +583,7 @@
       const rect = c.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(360, rect.width || 800);
-      const h = Math.max(420, rect.height || 560);
+      const h = Math.max(420, rect.height || 580);
       if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr)) {
         c.width = Math.floor(w * dpr);
         c.height = Math.floor(h * dpr);
@@ -460,46 +601,49 @@
         return;
       }
 
-      // Compute full highlighted lineage chain (ancestors + direct descendants)
-      const focusHash = this.hoveredHash || this.selectedHash;
-      const byHash = new Map(this.layoutNodes.map((n) => [n.sp.species_hash, n.sp]));
-      const chain = new Set();
-      let cur = focusHash;
-      let guard = 0;
-      while (cur && byHash.has(cur) && guard < 20) {
-        chain.add(cur);
-        cur = byHash.get(cur).parent_species_hash;
-        guard += 1;
+      const maxVisDepth = Math.max(0, ...this.layoutNodes.map((n) => n.depth));
+      const rowStep = 136;
+
+      // 1. FULL-WIDTH SCREEN-SPACE STRATUM BANDS (never cut off horizontally!) # [ALIFE-V7-PHYLO]
+      for (let d = 0; d <= maxVisDepth; d++) {
+        const sy = this.oy + (64 + d * rowStep) * this.scale;
+        const bandH = rowStep * this.scale;
+        if (sy + bandH < 0 || sy - bandH > h) continue;
+        ctx.save();
+        if (d % 2 === 1) {
+          ctx.fillStyle = pal.chartGrid;
+          ctx.globalAlpha = 0.14;
+          ctx.fillRect(74, sy - bandH / 2, w - 74, bandH);
+        }
+        ctx.strokeStyle = pal.chartGrid;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 7]);
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(74, sy);
+        ctx.lineTo(w, sy);
+        ctx.stroke();
+        ctx.restore();
       }
 
-      const maxDepth = Math.max(0, ...this.layoutNodes.map((n) => n.depth));
-      const rowStep = 132;
+      // Build ancestor highlight chain for focused node
+      const focusHash = this.hoveredHash || this.selectedHash;
+      const chain = new Set();
+      let cur = focusHash;
+      const guard = new Set();
+      while (cur && this.speciesByHash.has(cur) && !guard.has(cur)) {
+        guard.add(cur);
+        chain.add(cur);
+        cur = this.speciesByHash.get(cur).parent_species_hash;
+      }
+
+      const pulse = 0.5 + 0.5 * Math.sin(this._haloPhase);
 
       ctx.save();
       ctx.translate(this.ox, this.oy);
       ctx.scale(this.scale, this.scale);
 
-      // Horizontal Evolutionary Depth Stratum Bands (Top = Thủy tổ, Downward = Tầng tiến hóa sâu)
-      for (let d = 0; d <= maxDepth; d++) {
-        const gy = 64 + d * rowStep;
-        ctx.save();
-        if (d % 2 === 1) {
-          ctx.fillStyle = pal.chartGrid;
-          ctx.globalAlpha = 0.14;
-          ctx.fillRect(-4000, gy - rowStep / 2, 16000, rowStep);
-        }
-        ctx.strokeStyle = pal.chartGrid;
-        ctx.lineWidth = 1 / this.scale;
-        ctx.setLineDash([5, 7]);
-        ctx.globalAlpha = 0.4;
-        ctx.beginPath();
-        ctx.moveTo(-4000, gy);
-        ctx.lineTo(12000, gy);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw Vertical S-Curve Drop Branches + Inline Mutation Diff Chips
+      // 2. Vertical S-Curve Drop Branches + Compacted Bridge & Mutation Pills
       for (const e of this.layoutEdges) {
         const role = e.sp.guild || e.sp.diet_role || "herbivore";
         const col = global.GodEyeApi.ROLE_COLOR[role] || "#38bdf8";
@@ -507,62 +651,89 @@
         const midY = e.py + (e.cy - e.py) * 0.52;
         ctx.save();
         ctx.strokeStyle = col;
-        ctx.lineWidth = inChain ? 3.5 : (e.alive ? 2.3 : 1.3);
-        ctx.globalAlpha = inChain ? 1.0 : (e.alive ? 0.82 : 0.30);
+        ctx.lineWidth = inChain ? 3.8 : (e.alive ? 2.5 : 1.3);
+        ctx.globalAlpha = inChain ? 1.0 : (e.alive ? 0.85 : 0.32);
         if (!e.alive) ctx.setLineDash([5, 4]);
+        else if (e.skipped > 0) ctx.setLineDash([9, 3]);
         ctx.beginPath();
         ctx.moveTo(e.px, e.py);
         ctx.bezierCurveTo(e.px, midY, e.cx, midY, e.cx, e.cy);
         ctx.stroke();
 
-        // Downward directional arrow tip at child entry
         ctx.setLineDash([]);
         ctx.fillStyle = col;
         ctx.beginPath();
         ctx.moveTo(e.cx, e.cy);
-        ctx.lineTo(e.cx - 4, e.cy - 7);
-        ctx.lineTo(e.cx + 4, e.cy - 7);
+        ctx.lineTo(e.cx - 4.5, e.cy - 8);
+        ctx.lineTo(e.cx + 4.5, e.cy - 8);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
 
-        // Inline +trait mutation pill centered on the vertical drop curve
-        const newTr = e.sp.new_traits || [];
-        if (newTr.length && this.scale >= 0.45) {
-          const cleanVi = traitNameVi(newTr[0]).replace(/^[^\w\u00C0-\u1EF9]+/, "").slice(0, 15);
-          const badgeTxt = `+${cleanVi}${newTr.length > 1 ? ` +${newTr.length - 1}` : ""}`;
-          const bx = e.px + (e.cx - e.px) * 0.56;
-          const by = e.py + (e.cy - e.py) * 0.52;
-          ctx.save();
-          ctx.font = "600 9.5px system-ui";
-          const tw = ctx.measureText(badgeTxt).width + 10;
-          ctx.fillStyle = pal.chartBg;
-          ctx.globalAlpha = 0.94;
-          ctx.fillRect(bx - tw / 2, by - 7, tw, 14);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(bx - tw / 2, by - 7, tw, 14);
-          ctx.fillStyle = col;
-          ctx.fillText(badgeTxt, bx - tw / 2 + 5, by + 3);
-          ctx.restore();
+        // Compacted bridge badge or +trait mutation diff pill
+        if (this.scale >= 0.42) {
+          const newTr = e.sp.new_traits || [];
+          let badgeTxt = "";
+          if (e.skipped > 0) badgeTxt = `⋮ +${e.skipped} tầng trung gian`;
+          else if (newTr.length) {
+            const cleanVi = traitNameVi(newTr[0]).replace(/^[^\w\u00C0-\u1EF9]+/, "").slice(0, 15);
+            badgeTxt = `+${cleanVi}${newTr.length > 1 ? ` +${newTr.length - 1}` : ""}`;
+          }
+          if (badgeTxt) {
+            const bx = e.px + (e.cx - e.px) * 0.54;
+            const by = e.py + (e.cy - e.py) * 0.50;
+            ctx.save();
+            ctx.font = "600 9.5px system-ui";
+            const tw = ctx.measureText(badgeTxt).width + 10;
+            ctx.fillStyle = pal.chartBg;
+            ctx.globalAlpha = 0.94;
+            ctx.fillRect(bx - tw / 2, by - 7.5, tw, 15);
+            ctx.strokeStyle = e.skipped > 0 ? "#94a3b8" : col;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx - tw / 2, by - 7.5, tw, 15);
+            ctx.fillStyle = e.skipped > 0 ? pal.chartText : col;
+            ctx.fillText(badgeTxt, bx - tw / 2 + 5, by + 3);
+            ctx.restore();
+          }
         }
       }
 
-      // Draw Clade Nodes with miniature morphology cue & centered 2-line captions below
+      // 3. Clade Nodes with RADIANT LIVING HALO AURA & Crisp 2-Line Captions
       for (const n of this.layoutNodes) {
         const sp = n.sp;
         const pop = Number(sp.population || 0);
         const alive = pop > 0;
         const role = sp.guild || sp.diet_role || "herbivore";
-        const col = global.GodEyeApi.ROLE_COLOR[role] || (sp.morphology?.glow_color || "#34d399");
+        const col = global.GodEyeApi.ROLE_COLOR[role] || "#34d399";
         const isFocus = sp.species_hash === this.selectedHash || sp.species_hash === this.hoveredHash;
         const inChain = chain.has(sp.species_hash);
 
-        if (alive || isFocus) {
+        // RADIANT DOUBLE-RING BREATHING HALO FOR EVERY LIVING SPECIES! # [ALIFE-V7-HALO]
+        if (alive) {
+          const haloR = n.r + 12 + pulse * 8 + (isFocus ? 5 : 0);
+          const grad = ctx.createRadialGradient(n.x, n.y, n.r * 0.5, n.x, n.y, haloR);
+          grad.addColorStop(0, col);
+          grad.addColorStop(0.55, `${col}55`);
+          grad.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.save();
+          ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, n.r + (isFocus ? 8 : 5), 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, haloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp luminous outer halo ring
+          ctx.strokeStyle = isFocus ? "#ffffff" : col;
+          ctx.lineWidth = isFocus ? 2.4 : 1.5;
+          ctx.globalAlpha = 0.45 + pulse * 0.45;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.r + 5 + pulse * 3.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (isFocus) {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.r + 7, 0, Math.PI * 2);
           ctx.fillStyle = col;
-          ctx.globalAlpha = isFocus ? 0.36 : 0.17;
+          ctx.globalAlpha = 0.30;
           ctx.fill();
           ctx.globalAlpha = 1.0;
         }
@@ -571,33 +742,33 @@
         if (sp.dna?.toxic_hash) {
           ctx.save();
           ctx.strokeStyle = "#f43f5e";
-          ctx.lineWidth = 1.4;
-          ctx.globalAlpha = alive ? 0.85 : 0.35;
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = alive ? 0.9 : 0.35;
           for (let s = 0; s < 6; s++) {
             const ang = (Math.PI * 2 * s) / 6;
             ctx.beginPath();
             ctx.moveTo(n.x + Math.cos(ang) * n.r, n.y + Math.sin(ang) * n.r);
-            ctx.lineTo(n.x + Math.cos(ang) * (n.r + 4.5), n.y + Math.sin(ang) * (n.r + 4.5));
+            ctx.lineTo(n.x + Math.cos(ang) * (n.r + 5), n.y + Math.sin(ang) * (n.r + 5));
             ctx.stroke();
           }
           ctx.restore();
         }
 
-        // Node body
+        // Core node
         ctx.beginPath();
         ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
         ctx.fillStyle = alive ? col : pal.chartBg;
-        ctx.globalAlpha = alive ? 0.94 : 0.72;
+        ctx.globalAlpha = alive ? 0.96 : 0.72;
         ctx.fill();
-        ctx.lineWidth = isFocus ? 3.0 : (inChain ? 2.4 : 1.7);
-        ctx.strokeStyle = isFocus ? "#ffffff" : col;
+        ctx.lineWidth = isFocus ? 3.2 : (alive ? 2.4 : (inChain ? 2.0 : 1.4));
+        ctx.strokeStyle = isFocus ? "#ffffff" : (alive ? "#ecfdf5" : col);
         ctx.stroke();
         ctx.globalAlpha = 1.0;
 
         // Population number inside circle
         if (alive) {
           ctx.fillStyle = "#04111c";
-          ctx.font = "bold 10px system-ui";
+          ctx.font = "bold 10.5px system-ui";
           const pStr = String(pop);
           ctx.fillText(pStr, n.x - ctx.measureText(pStr).width / 2, n.y + 3.5);
         } else {
@@ -606,29 +777,32 @@
           ctx.fillText("✕", n.x - 3.5, n.y + 3);
         }
 
-        // Crisp 2-line centered caption below node
-        const shortName = String(sp.name || sp.species_hash).slice(0, 20);
-        const subLine = alive
-          ? `IQ ${sp.iq ?? 0} • Gen ${sp.max_gen ?? 0} • ${Object.keys(sp.traits || {}).length}T`
-          : `Đỉnh ${sp.peak_population || 0} • Tick ${sp.first_tick || 0}`;
-        ctx.textAlign = "center";
-        ctx.fillStyle = pal.chartText;
-        ctx.globalAlpha = alive || isFocus ? 0.98 : 0.46;
-        ctx.font = alive || isFocus ? "700 10.5px system-ui" : "10px system-ui";
-        ctx.fillText(shortName, n.x, n.y + n.r + 14);
-        ctx.font = "9.5px system-ui";
-        ctx.globalAlpha = alive || isFocus ? 0.75 : 0.36;
-        ctx.fillText(subLine, n.x, n.y + n.r + 26);
-        ctx.textAlign = "left";
-        ctx.globalAlpha = 1.0;
+        // Centered 2-line caption (readable even at wide zoom!)
+        if (this.scale >= 0.32 || alive || isFocus) {
+          const shortName = String(sp.name || sp.species_hash).slice(0, 22);
+          const trCount = Object.keys(sp.traits || {}).length;
+          const subLine = alive
+            ? `✨ ${pop} con • IQ ${sp.iq ?? 0} • ${trCount}T`
+            : `Tầng ${n.rawDepth} • Đỉnh ${sp.peak_population || 0}`;
+          ctx.textAlign = "center";
+          ctx.fillStyle = pal.chartText;
+          ctx.globalAlpha = alive || isFocus ? 0.99 : 0.45;
+          ctx.font = alive || isFocus ? "700 11px system-ui" : "10px system-ui";
+          ctx.fillText(shortName, n.x, n.y + n.r + 15);
+          ctx.font = alive ? "600 9.5px system-ui" : "9px system-ui";
+          ctx.fillStyle = alive ? col : pal.chartText;
+          ctx.globalAlpha = alive || isFocus ? 0.92 : 0.38;
+          ctx.fillText(subLine, n.x, n.y + n.r + 27);
+          ctx.textAlign = "left";
+          ctx.globalAlpha = 1.0;
+        }
       }
-
       ctx.restore();
 
-      // Sticky Left-Edge Depth Ruler Overlay (always readable regardless of horizontal pan!)
+      // 4. Sticky Left-Edge Depth Ruler Overlay
       ctx.save();
       ctx.fillStyle = pal.chartBg;
-      ctx.globalAlpha = 0.84;
+      ctx.globalAlpha = 0.88;
       ctx.fillRect(0, 0, 74, h);
       ctx.globalAlpha = 1.0;
       ctx.strokeStyle = pal.chartGrid;
@@ -637,14 +811,175 @@
       ctx.lineTo(74, h);
       ctx.stroke();
       ctx.font = "700 10px system-ui";
-      for (let d = 0; d <= maxDepth; d++) {
+      for (let d = 0; d <= maxVisDepth; d++) {
         const sy = this.oy + (64 + d * rowStep) * this.scale;
         if (sy < 12 || sy > h - 8) continue;
         ctx.fillStyle = d === 0 ? "#38bdf8" : pal.chartText;
-        ctx.globalAlpha = 0.85;
-        ctx.fillText(d === 0 ? "Tầng 0 (Gốc)" : `↓ Tầng ${d}`, 6, sy + 3);
+        ctx.globalAlpha = 0.88;
+        ctx.fillText(d === 0 ? "Tầng 0 (Gốc)" : `↓ Nhánh ${d}`, 6, sy + 3);
       }
       ctx.restore();
+
+      this._renderMinimap(w, h);
+    }
+
+    _renderMinimap(cw, ch) {
+      const mc = this.minimapCanvas;
+      if (!mc || !this.layoutNodes.length) return;
+      const mctx = mc.getContext("2d");
+      const mw = mc.width, mh = mc.height;
+      mctx.clearRect(0, 0, mw, mh);
+      mctx.fillStyle = "rgba(6, 13, 26, 0.9)";
+      mctx.fillRect(0, 0, mw, mh);
+
+      const b = this._treeBounds(false);
+      const bw = Math.max(100, b.maxX - b.minX);
+      const bh = Math.max(100, b.maxY - b.minY);
+      const toX = (wx) => 6 + ((wx - b.minX) / bw) * (mw - 12);
+      const toY = (wy) => 6 + ((wy - b.minY) / bh) * (mh - 12);
+
+      mctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+      mctx.lineWidth = 0.8;
+      for (const e of this.layoutEdges) {
+        mctx.beginPath();
+        mctx.moveTo(toX(e.px), toY(e.py));
+        mctx.lineTo(toX(e.cx), toY(e.cy));
+        mctx.stroke();
+      }
+      for (const n of this.layoutNodes) {
+        const alive = (n.sp.population || 0) > 0;
+        const role = n.sp.guild || n.sp.diet_role || "herbivore";
+        mctx.fillStyle = alive ? (global.GodEyeApi.ROLE_COLOR[role] || "#34d399") : "rgba(148,163,184,0.45)";
+        mctx.beginPath();
+        mctx.arc(toX(n.x), toY(n.y), alive ? 2.6 : 1.4, 0, Math.PI * 2);
+        mctx.fill();
+      }
+      // Viewport rectangle
+      const vx0 = (0 - this.ox) / this.scale;
+      const vy0 = (0 - this.oy) / this.scale;
+      const vx1 = (cw - this.ox) / this.scale;
+      const vy1 = (ch - this.oy) / this.scale;
+      mctx.strokeStyle = "#38bdf8";
+      mctx.lineWidth = 1.3;
+      mctx.strokeRect(toX(vx0), toY(vy0), Math.max(8, toX(vx1) - toX(vx0)), Math.max(8, toY(vy1) - toY(vy0)));
+    }
+
+    _openDetailDrawer(sp) {
+      if (!this.detailDrawer || !this.detailBody || !sp) return;
+      this.detailDrawer.classList.remove("hidden");
+      const alive = (sp.population || 0) > 0;
+      const roleVi = global.GodEyeApi.ROLE_VI[sp.guild || sp.diet_role] || sp.diet_role || "Ăn cỏ";
+      const dna = sp.dna || {};
+      const traitsObj = sp.traits || dna.traits || {};
+      const traitEntries = Object.entries(traitsObj).filter(([, v]) => Number(v) > 0);
+
+      // Build clickable ancestor breadcrumb chain (root -> ... -> current)
+      const ancestors = [];
+      let cur = sp.parent_species_hash;
+      const seen = new Set([sp.species_hash]);
+      while (cur && this.speciesByHash.has(cur) && !seen.has(cur) && ancestors.length < 18) {
+        seen.add(cur);
+        ancestors.push(this.speciesByHash.get(cur));
+        cur = this.speciesByHash.get(cur).parent_species_hash;
+      }
+      ancestors.reverse();
+      const crumbHtml = ancestors.length
+        ? ancestors.map((a) => `<button class="btn-mini btn-jump-anc" data-hash="${escHtml(a.species_hash)}">${escHtml(a.name)}</button>`).join(" ↓ ")
+        : `<span class="muted">Loài Thủy Tổ Gốc (Tầng 0)</span>`;
+
+      const brainHtml = (dna.brain || []).map((op) => {
+        const st = String(op).startsWith("IF_") ? "border-color:#38bdf8;color:#38bdf8"
+          : (["SHARE_KIN", "TEND_FLORA", "FORAGE_MEMORY", "SIGNAL_ALARM"].includes(op) ? "border-color:#10b981;color:#10b981" : "");
+        return `<span class="op-chip" style="${st}">${escHtml(op)}</span>`;
+      }).join("");
+
+      this.detailBody.innerHTML = `
+        <div class="insp-card">
+          <div class="insp-hero">
+            <div class="insp-svg-box">${sp.svg || "🧬"}</div>
+            <div>
+              <strong>${escHtml(sp.name)}</strong>
+              <div><span class="op-chip">${escHtml(sp.evo_tag || "BASE")}</span> <span class="op-chip">Tầng sâu ${sp.tree_depth ?? 0}</span></div>
+              <div style="margin-top:4px"><span class="pill-ok" style="${alive ? "" : "background:rgba(244,63,94,0.16);color:#fb7185"}">${alive ? `✨ Đang sống: ${sp.population} cá thể` : `🦴 Tuyệt chủng (Đỉnh ${sp.peak_population || 0})`}</span></div>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button id="btn-drw-distill" class="btn-ctl primary">🧬 Chắt lọc Gen</button>
+            <button id="btn-drw-compare" class="btn-ctl">⚖️ So sánh</button>
+            <button id="btn-drw-inject" class="btn-ctl accent">💉 Cấy +4</button>
+          </div>
+        </div>
+        <div class="insp-card">
+          <strong>📊 Thông Số Sinh Học &amp; Trí Tuệ</strong>
+          <div class="kv-grid">
+            <div class="kv-item"><span>Bậc dinh dưỡng</span><strong>${escHtml(roleVi)}</strong></div>
+            <div class="kv-item"><span>Trí tuệ IQ</span><strong>🧠 ${sp.iq ?? 0} / 100</strong></div>
+            <div class="kv-item"><span>Thị giác / Max AP</span><strong>${dna.vision ?? 0}/3 • ${dna.max_ap ?? 1}/5</strong></div>
+            <div class="kv-item"><span>Hiệu suất / Độc tố</span><strong>${dna.efficiency_pct ?? 50}% • ${dna.toxic_hash ? "☣️ Có" : "Không"}</strong></div>
+            <div class="kv-item"><span>Điểm thích nghi</span><strong>${sp.fitness_score ?? 0}</strong></div>
+            <div class="kv-item"><span>Nhánh con / Thế hệ</span><strong>${sp.direct_children ?? 0} nhánh • Gen ${sp.max_gen ?? 0}</strong></div>
+            <div class="kv-item"><span>Xuất hiện → Gần nhất</span><strong>${sp.first_tick} → ${sp.last_seen_tick}</strong></div>
+            <div class="kv-item"><span>Tiêu hóa</span><strong>${escHtml((dna.digest || []).join(", "))}</strong></div>
+          </div>
+        </div>
+        <div class="insp-card">
+          <strong>🪜 Chuỗi Tổ Tiên Trực Hệ</strong>
+          <div class="chip-row">${crumbHtml}</div>
+        </div>
+        <div class="insp-card">
+          <strong>✨ Thuộc Tính Biểu Hiện (${traitEntries.length})</strong>
+          <div class="chip-row">${formatTraitChips(traitsObj)}</div>
+          <strong>🧠 Chuỗi Bản Năng Brain (${(dna.brain || []).length} lệnh)</strong>
+          <div class="chip-row">${brainHtml}</div>
+        </div>
+      `;
+
+      this.detailBody.querySelectorAll(".btn-jump-anc").forEach((btn) => {
+        btn.onclick = () => {
+          const h = btn.getAttribute("data-hash");
+          const target = this.speciesByHash.get(h);
+          if (target) this._focusSpeciesOnTree(target);
+        };
+      });
+      document.getElementById("btn-drw-distill")?.addEventListener("click", async () => {
+        try {
+          await global.GodEyeApi.saveGene({ species_hash: sp.species_hash, custom_name: sp.name });
+          global.GodEyeApi.showToast(`Đã chắt lọc loài "${sp.name}" vào Ngân hàng Gen!`);
+          this.refreshGeneBank();
+        } catch (err) {
+          global.GodEyeApi.showToast(err.message, true);
+        }
+      });
+      document.getElementById("btn-drw-compare")?.addEventListener("click", () => {
+        if (!this.compareList.find((x) => x.species_hash === sp.species_hash)) {
+          if (this.compareList.length >= 2) this.compareList.shift();
+          this.compareList.push(sp);
+          this.renderCompare();
+          global.GodEyeApi.showToast(`Đã đưa "${sp.name}" vào bảng So sánh (${this.compareList.length}/2)`);
+        }
+      });
+      document.getElementById("btn-drw-inject")?.addEventListener("click", async () => {
+        try {
+          await global.GodEyeApi.sendCommand("INJECT_LINEAGE", { dna: sp.dna, count: 4 });
+          global.GodEyeApi.showToast(`Đã cấy +4 cá thể loài "${sp.name}" vào vũ trụ (ΔE = 0)!`);
+        } catch (err) {
+          global.GodEyeApi.showToast(err.message, true);
+        }
+      });
+    }
+
+    _focusSpeciesOnTree(sp) {
+      this.selectedHash = sp.species_hash;
+      this._renderDossier(sp);
+      this._openDetailDrawer(sp);
+      const n = this.layoutNodes.find((x) => x.sp.species_hash === sp.species_hash);
+      if (n && this.treeCanvas) {
+        const rect = this.treeCanvas.getBoundingClientRect();
+        this.scale = Math.max(this.scale, 0.9);
+        this.ox = rect.width / 2 - n.x * this.scale;
+        this.oy = rect.height / 2 - n.y * this.scale;
+      }
+      this._renderTreeCanvas();
     }
 
     _renderDossier(sp) {
@@ -662,10 +997,10 @@
               <strong>${escHtml(sp.name)}</strong>
               <span class="op-chip">${escHtml(sp.evo_tag || "BASE")}</span>
               <span class="op-chip">Tầng sâu ${sp.tree_depth ?? 0}</span>
-              <span class="pill-ok" style="margin-left:4px;${alive ? "" : "background:rgba(244,63,94,0.16);color:#fb7185"}">${alive ? `🟢 Đang sống (${sp.population} cá thể)` : `🦴 Tuyệt chủng (Đỉnh ${sp.peak_population || 0})`}</span>
+              <span class="pill-ok" style="margin-left:4px;${alive ? "" : "background:rgba(244,63,94,0.16);color:#fb7185"}">${alive ? `✨ Đang sống (${sp.population} cá thể)` : `🦴 Tuyệt chủng (Đỉnh ${sp.peak_population || 0})`}</span>
             </div>
             <div class="muted" style="font-size:11px;margin-top:2px">
-              Bậc: <b>${escHtml(roleVi)}</b> • 🧠 IQ: <b>${sp.iq ?? 0}</b> • Thế hệ Max: <b>${sp.max_gen ?? 0}</b> • Thị giác: <b>${dna.vision ?? 0}</b> • AP: <b>${dna.max_ap ?? 1}</b> • Hiệu suất: <b>${dna.efficiency_pct ?? 50}%</b> • Điểm ưu tú: <b>${sp.fitness_score ?? 0}</b>
+              Bậc: <b>${escHtml(roleVi)}</b> • 🧠 IQ: <b>${sp.iq ?? 0}</b> • Thế hệ Max: <b>${sp.max_gen ?? 0}</b> • Thị giác: <b>${dna.vision ?? 0}</b> • AP: <b>${dna.max_ap ?? 1}</b> • Thuộc tính: <b>${Object.keys(sp.traits || {}).length}</b> • Điểm ưu tú: <b>${sp.fitness_score ?? 0}</b>
             </div>
             <div class="dossier-metrics">
               ${newTr ? `<span class="muted" style="font-size:11px">Đột biến tách nhánh:</span> ${newTr}` : ""}
@@ -674,10 +1009,12 @@
           </div>
         </div>
         <div class="toolbar">
+          <button id="btn-dos-detail" class="btn-ctl accent">🔬 Chi tiết đầy đủ</button>
           <button id="btn-dos-distill" class="btn-ctl primary">🧬 Chắt lọc lưu Gen</button>
-          <button id="btn-dos-compare" class="btn-ctl">⚖️ Đưa vào So sánh</button>
+          <button id="btn-dos-compare" class="btn-ctl">⚖️ So sánh</button>
         </div>
       `;
+      document.getElementById("btn-dos-detail")?.addEventListener("click", () => this._openDetailDrawer(sp));
       document.getElementById("btn-dos-distill")?.addEventListener("click", async () => {
         try {
           await global.GodEyeApi.saveGene({ species_hash: sp.species_hash, custom_name: sp.name });
@@ -730,7 +1067,7 @@
             <div>
               <strong>${escHtml(sp.name)}</strong> <span class="op-chip">${escHtml(sp.evo_tag || "BASE")}</span>
               <div class="muted">${escHtml(roleVi)} • Sống: <b>${sp.population}</b> (Đỉnh ${sp.peak_population}) • 🧠 IQ <b>${sp.iq ?? 0}</b></div>
-              <div class="muted">Tầng sâu ${sp.tree_depth ?? 0} • Gen ${sp.max_gen ?? 0} • Điểm <b>${sp.fitness_score ?? 0}</b></div>
+              <div class="muted">Tầng sâu ${sp.tree_depth ?? 0} • Gen ${sp.max_gen ?? 0} • ${trKeys.length} thuộc tính</div>
             </div>
           </div>
           ${trPreview ? `<div class="chip-row">${trPreview}${trKeys.length > 3 ? `<span class="op-chip">+${trKeys.length - 3}</span>` : ""}</div>` : ""}
@@ -742,15 +1079,7 @@
         `;
         card.querySelector(".btn-focus").onclick = (ev) => {
           ev.stopPropagation();
-          this.selectedHash = sp.species_hash;
-          this._renderDossier(sp);
-          const n = this.layoutNodes.find((x) => x.sp.species_hash === sp.species_hash);
-          if (n && this.treeCanvas) {
-            const rect = this.treeCanvas.getBoundingClientRect();
-            this.ox = rect.width / 2 - n.x * this.scale;
-            this.oy = rect.height / 2 - n.y * this.scale;
-          }
-          this._renderTreeCanvas();
+          this._focusSpeciesOnTree(sp);
         };
         card.querySelector(".btn-distill").onclick = async (ev) => {
           ev.stopPropagation();

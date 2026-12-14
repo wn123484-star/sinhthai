@@ -18,7 +18,7 @@ from entities.creature import (
     normalize_digest,
     normalize_traits,
 )
-from entities.traits_catalog import pick_catalyst_trait
+from entities.traits_catalog import aggregate_trait_effects, pick_catalyst_trait
 
 
 def _pick_evolvable_ext(rng: random.Random, available_exts: tuple[str, ...] | None = None) -> str:
@@ -90,18 +90,19 @@ def _mutate_emergent_traits(
     if rng.random() >= prob:
         return normalize_traits(out)
 
-    chosen = pick_catalyst_trait(digest, rng, diet_catalyst=diet_catalyst, folder_biome=folder_biome)
-    cur = out.get(chosen, 0)
-    if cur == 0 and len(out) >= 18:
-        # Replace a random low-level trait if genome is already packed with 18 traits # [ALIFE-V6-TRAITS]
-        drop_k = rng.choice(list(out.keys()))
-        out.pop(drop_k, None)
-    delta = 1 if (cur == 0 or rng.random() < 0.72) else -1
-    new_val = max(0, min(TRAIT_LIMITS.get(chosen, 2), cur + delta))
-    if new_val > 0:
-        out[chosen] = new_val
-    else:
-        out.pop(chosen, None)
+    rolls = 2 if rng.random() < 0.35 else 1
+    for _ in range(rolls):
+        chosen = pick_catalyst_trait(digest, rng, diet_catalyst=diet_catalyst, folder_biome=folder_biome)
+        cur = out.get(chosen, 0)
+        if cur == 0 and len(out) >= 28:
+            drop_k = rng.choice(list(out.keys()))
+            out.pop(drop_k, None)
+        delta = 1 if (cur == 0 or rng.random() < 0.76) else -1
+        new_val = max(0, min(TRAIT_LIMITS.get(chosen, 2), cur + delta))
+        if new_val > 0:
+            out[chosen] = new_val
+        else:
+            out.pop(chosen, None)
     return normalize_traits(out)
 
 
@@ -136,20 +137,27 @@ def mutate_dna(
     if rng.random() < (p * (1.4 if cat in ("NECT", "BIOF", "MINR") else 1.0)):
         out["efficiency_pct"] = max(10, min(80, out["efficiency_pct"] + rng.choice((-5, 5))))
 
-    plasticity = 1.0 + 0.35 * int(traits.get("neural_plasticity", 0))
-    repair_damp = 0.72 if int(traits.get("mutagen_repair", 0)) >= 2 else 1.0
-    if rng.random() < (p * 1.45 * plasticity * repair_damp):
+    prof = aggregate_trait_effects(traits)
+    plasticity = 1.0 + 0.28 * min(3, prof.neural_plast)
+    repair_damp = 0.74 if prof.dna_repair >= 2 else 1.0
+    if rng.random() < (p * 1.55 * plasticity * repair_damp):
         brain = out["brain"]
         roll = rng.random()
         motifs = (
             ("IF_NO_FOOD", "SEEK_FOOD"),
+            ("IF_NO_FOOD", "FORAGE_MEMORY"),
             ("IF_DANGER", "FLEE_PREDATOR"),
+            ("IF_DANGER", "SIGNAL_ALARM"),
+            ("IF_INJURED", "FLEE_PREDATOR"),
+            ("IF_INJURED", "REST"),
             ("IF_PHER_WARN", "FLEE_PREDATOR"),
             ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
+            ("IF_RICH_CAVE", "REPRODUCE"),
             ("IF_READY", "REPRODUCE"),
             ("IF_HUNGRY", "EAT"),
-            ("IF_HUNGRY", "SEEK_FOOD"),
+            ("IF_HUNGRY", "FORAGE_MEMORY"),
             ("IF_CROWDED", "DIG"),
+            ("IF_DEEP", "DIG"),
             ("IF_NO_FOOD", "DIG"),
             ("IF_READY", "SHARE_KIN"),
             ("TEND_FLORA", "EAT"),
@@ -159,11 +167,11 @@ def mutate_dna(
         if roll < 0.22 and len(brain) >= 2:
             i, j = rng.sample(range(len(brain)), 2)
             brain[i], brain[j] = brain[j], brain[i]
-        elif roll < 0.60 and len(brain) <= 20:
+        elif roll < 0.62 and len(brain) <= 26:
             pair = rng.choice(motifs)
             pos = rng.randint(0, len(brain))
             brain[pos:pos] = list(pair)
-        elif roll < 0.82 and len(brain) < 22:
+        elif roll < 0.84 and len(brain) < 28:
             op = "DIG" if (cat in ("CRYS", "MINR") and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
             brain.insert(rng.randint(0, len(brain)), op)
         elif len(brain) > 2:
@@ -268,8 +276,8 @@ def handle_reproduction(
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
             and ".cell" in engine.cache.entities[eid].get_dna().get("digest", [])
         )
-        if preds_here >= 14:
-            return True  # Territorial density cap scales smoothly for 500+ mega-colonies
+        if preds_here >= 24:
+            return True  # Territorial density cap scales smoothly for multi-thousand mega-colonies
     if child_energy < phys.reproduce_survival_ticks * child_bmr:
         return True  # Failed activation energy: AP was spent, no child created
 
@@ -315,7 +323,7 @@ def handle_reproduction(
     engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))
 
-    if shed_ext and len(engine.cache.inert_ids) < 550 and len(engine.cache.entities) < 9000 and engine.rng.random() < 0.45:
+    if shed_ext and len(engine.cache.inert_ids) < 900 and len(engine.cache.entities) < 13000 and engine.rng.random() < 0.45:
         _try_shed_inert_waste(engine, folder, mother, shed_ext, io_ops)
     return True
 

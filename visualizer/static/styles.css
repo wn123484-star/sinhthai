@@ -228,12 +228,43 @@ html, body {
 .num-input { width: 76px; }
 .viz-canvas { width: 100%; height: 220px; border-radius: 10px; background: var(--bg-elevated); display: block; }
 .viz-canvas.tall { height: 290px; }
-.viz-canvas.tree-canvas { height: 560px; cursor: grab; touch-action: none; border: 1px solid var(--border-subtle); transition: height 0.2s ease; }
-.viz-canvas.tree-canvas.expanded { height: 820px; }
+.viz-canvas.tree-canvas { height: 580px; cursor: grab; touch-action: none; border: 1px solid var(--border-subtle); }
 .viz-canvas.tree-canvas:active { cursor: grabbing; }
+.tree-stage-wrap { position: relative; width: 100%; overflow: hidden; border-radius: 12px; }
+.tree-minimap {
+  position: absolute; left: 82px; bottom: 12px; width: 176px; height: 120px;
+  border-radius: 10px; border: 1px solid var(--border-subtle); background: rgba(7, 15, 29, 0.85);
+  box-shadow: var(--shadow-card); cursor: pointer; z-index: 4;
+}
+.halo-legend { color: #34d399; font-weight: 700; }
+.tree-detail-drawer {
+  position: absolute; top: 10px; right: 10px; bottom: 10px; width: 350px; max-width: calc(100% - 20px);
+  background: var(--bg-surface); border: 1px solid var(--accent-primary); border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55); display: flex; flex-direction: column; z-index: 8;
+  backdrop-filter: blur(14px);
+}
+.tree-detail-drawer.hidden { display: none; }
+.fs-exit-btn { position: absolute; top: 12px; right: 12px; z-index: 9; }
+
+/* Smart Fullscreen Phylogeny Studio Mode [ALIFE-V7-UI] */
+#lineage-tree-card.is-fullscreen {
+  position: fixed; inset: 0; z-index: 80; border-radius: 0; padding: 12px 16px;
+  background: var(--bg-canvas); display: flex; flex-direction: column; gap: 8px;
+}
+#lineage-tree-card.is-fullscreen #lineage-species-grid,
+#lineage-tree-card.is-fullscreen #lineage-dossier { display: none; }
+#lineage-tree-card.is-fullscreen .tree-stage-wrap { flex: 1; min-height: 0; display: flex; }
+#lineage-tree-card.is-fullscreen .viz-canvas.tree-canvas { height: 100% !important; width: 100%; }
+
+.env-tuning-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px; font-size: 12px; padding: 8px; border-radius: 10px; background: var(--bg-elevated);
+}
+.env-tuning-grid label { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.kpi-pill strong, .score-num, .mini-stat strong { font-variant-numeric: tabular-nums; }
 .ctrl-lock-badge {
-  padding: 6px 10px; border-radius: 8px; font-size: 11px; font-weight: 600;
-  background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 7px 11px; border-radius: 9px; font-size: 11.5px; font-weight: 600;
+  background: rgba(56, 189, 248, 0.13); border: 1px solid rgba(56, 189, 248, 0.42);
   color: var(--text-main);
 }
 .tree-legend-strip {

@@ -113,6 +113,12 @@ class SimulationEngine:
             self.live_mutation_rate_pct = ctrl.mutation_rate_pct
         if ctrl.food_spawn_per_biome is not None:
             self.spawner.food_spawn_override = ctrl.food_spawn_per_biome
+        if ctrl.food_energy_override is not None:
+            self.spawner.food_energy_override = ctrl.food_energy_override
+        if ctrl.virx_interval_override is not None:
+            self.spawner.virx_interval_override = ctrl.virx_interval_override
+        if ctrl.climate_cycle_override is not None:
+            self.climate.cycle_override = ctrl.climate_cycle_override
         if ctrl.climate_override and ctrl.climate_until_tick > self.tick:
             self.climate.set_forced_season(ctrl.climate_override, self.tick, ctrl.climate_until_tick - self.tick)
         if ctrl.forced_ice_age:
@@ -121,13 +127,16 @@ class SimulationEngine:
         self._persist_runtime_controls(flush_now=True)
 
     def _persist_runtime_controls(self, *, flush_now: bool = False) -> None:
-        """Atomically persist runtime controls to Backup JSON & SQLite WAL meta. # [ALIFE-V6-CTRL]"""
+        """Atomically persist all 12+ runtime & environment controls to Backup JSON & SQLite WAL meta. # [ALIFE-V7-CTRL]"""
         c = self.runtime_controls
         c.is_paused = bool(self.paused)
         c.speed_multiplier = max(1, min(50, int(self.speed_multiplier)))
         c.tick_rate_ms = self.live_tick_rate_ms
         c.mutation_rate_pct = self.live_mutation_rate_pct
         c.food_spawn_per_biome = self.spawner.food_spawn_override
+        c.food_energy_override = self.spawner.food_energy_override
+        c.virx_interval_override = self.spawner.virx_interval_override
+        c.climate_cycle_override = self.climate.cycle_override
         c.forced_ice_age = bool(self.guardian.forced_ice_age)
         c.updated_tick = int(self.tick)
         raw = save_persisted_controls(self.settings.backup_dir, c)
@@ -284,9 +293,12 @@ class SimulationEngine:
                 in_vent=ent.folder_id in warm_fids,
                 kin_here=kin_counts.get((ent.folder_id, ent.species_hash), 1),
                 folder_files=f_cur.file_count if f_cur is not None else 50,
+                micro_climate_enabled=self.runtime_controls.micro_climate_enabled,
+                profile=ent.get_trait_profile(),
             )
             clim_mult = 1 if (climate.bmr_multiplier > 1 and cold_shield) else climate.bmr_multiplier
-            eff_bmr = max(1, raw_bmr * clim_mult * v_mult * ice_mult)
+            scaled_raw = max(1, (raw_bmr * self.runtime_controls.bmr_scale_pct) // 100)
+            eff_bmr = max(1, scaled_raw * clim_mult * v_mult * ice_mult)
             paid = min(ent.energy, eff_bmr)
             ent.energy -= paid
             ent.updated_tick = self.tick
@@ -506,21 +518,22 @@ class SimulationEngine:
         digest_list = list(dna.get("digest", [".food"]))
         from entities.traits_catalog import compute_max_energy_cap
         eff_pct = int(dna.get("efficiency_pct", 55))
-        flex = int(traits.get("enzyme_flex", 0)) + int(traits.get("trophic_plasticity", 0))
-        vis_bonus = 6 if (int(dna.get("vision", 0)) >= 2 and int(traits.get("optic_fovea", 0)) >= 1) else 0
-        apex_bonus = int(traits.get("apex_metabolism", 0)) * 5 if int(dna.get("max_ap", 1)) >= 4 else 0
+        prof = predator.get_trait_profile()
+        flex = min(4, prof.omni_flex)
+        vis_bonus = 6 if (int(dna.get("vision", 0)) >= 2 and prof.vision_all > 0) else 0
+        apex_bonus = min(3, prof.apex_meta) * 5 if int(dna.get("max_ap", 1)) >= 4 else 0
         if ".cell" in digest_list and len(digest_list) > 1:
             eff_pct = min(88, eff_pct - 10 + flex * 10 + apex_bonus) if flex >= 2 else max(20, (eff_pct * (42 + flex * 18)) // 100)
         elif ".food" in digest_list and len(digest_list) > 1:
             eff_pct = min(90, (eff_pct * (64 + flex * 12)) // 100 + vis_bonus)
         elif prey.ext == "cell":
-            eff_pct = min(98, eff_pct + 12 + int(traits.get("ferocity", 0)) * 5 + int(traits.get("bloodlust", 0)) * 4 + int(traits.get("jaw_crush", 0)) * 3 + apex_bonus)
+            eff_pct = min(98, eff_pct + 12 + min(4, prof.ferocity) * 4 + min(3, prof.digest_cell) * 4 + apex_bonus)
         elif prey.ext == "food":
-            eff_pct = min(96, eff_pct + 12 + vis_bonus)
+            eff_pct = min(96, eff_pct + 12 + min(3, prof.digest_food) * 4 + vis_bonus)
         elif prey.ext == "dung" or prey.is_inert:
-            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 6 + int(traits.get("mineral_digest", 0)) * 5 + vis_bonus)
+            eff_pct = min(96, eff_pct + min(4, prof.digest_dung) * 5 + min(4, prof.digest_mineral) * 5 + vis_bonus)
 
-        max_e = compute_max_energy_cap(phys.max_cell_energy, traits)
+        max_e = compute_max_energy_cap(phys.max_cell_energy, traits, profile=prof)
         source_e = prey.trapped_energy if prey.is_inert else prey.energy
 
         if prey.ext == "cell":
@@ -867,8 +880,9 @@ class SimulationEngine:
                     "level": cur.level,
                 })
             return
-        max_children = 4 if int((src.get_dna().get("traits") or {}).get("tunnel_engineer", 0)) >= 1 else 3
-        if len(self.cache.folders) >= 96 or len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
+        max_caves = max(24, min(160, int(self.runtime_controls.max_caves_override)))
+        max_children = 4 if src.get_trait_profile().dig_bonus > 0 else 3
+        if len(self.cache.folders) >= max_caves or len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
             self._excavate_subterranean_mineral(src, cur, io_ops)
             return
         try:
@@ -1346,28 +1360,91 @@ class SimulationEngine:
         self.db.flush_cache(self.cache)
 
     def _cmd_update_live_settings(self, payload: dict[str, Any]) -> None:
-        if "tick_rate_ms" in payload:
+        if "tick_rate_ms" in payload and payload["tick_rate_ms"] is not None:
             self.live_tick_rate_ms = max(0, min(2000, int(payload["tick_rate_ms"])))
             self.runtime_controls.user_locked_speed = True
-        if "mutation_rate_pct" in payload:
-            self.live_mutation_rate_pct = max(1, min(30, int(payload["mutation_rate_pct"])))
+        if "mutation_rate_pct" in payload and payload["mutation_rate_pct"] is not None:
+            self.live_mutation_rate_pct = max(1, min(40, int(payload["mutation_rate_pct"])))
             self.runtime_controls.user_locked_mutation = True
-        if "food_spawn_per_biome" in payload:
-            self.spawner.food_spawn_override = max(0, min(20, int(payload["food_spawn_per_biome"])))
+        if "food_spawn_per_biome" in payload and payload["food_spawn_per_biome"] is not None:
+            self.spawner.food_spawn_override = max(0, min(25, int(payload["food_spawn_per_biome"])))
             self.runtime_controls.user_locked_food = True
+        if "food_energy_override" in payload and payload["food_energy_override"] is not None:
+            self.spawner.food_energy_override = max(50, min(350, int(payload["food_energy_override"])))
+        if "bmr_scale_pct" in payload and payload["bmr_scale_pct"] is not None:
+            self.runtime_controls.bmr_scale_pct = max(50, min(300, int(payload["bmr_scale_pct"])))
+        if "virx_interval_override" in payload and payload["virx_interval_override"] is not None:
+            self.spawner.virx_interval_override = max(0, min(500, int(payload["virx_interval_override"])))
+        if "climate_cycle_override" in payload and payload["climate_cycle_override"] is not None:
+            self.climate.cycle_override = max(60, min(800, int(payload["climate_cycle_override"])))
+        if "max_caves_override" in payload and payload["max_caves_override"] is not None:
+            self.runtime_controls.max_caves_override = max(24, min(160, int(payload["max_caves_override"])))
+        if "micro_climate_enabled" in payload:
+            self.runtime_controls.micro_climate_enabled = bool(payload["micro_climate_enabled"])
+        if "auto_reseed_on_extinction" in payload:
+            self.runtime_controls.auto_reseed_on_extinction = bool(payload["auto_reseed_on_extinction"])
         if payload.get("climate_override"):
-            dur = int(payload.get("duration", 200))
-            season_s = str(payload["climate_override"]).upper()
-            if season_s == "AUTO":
-                self.climate.forced_season = None
-                self.runtime_controls.climate_override = ""
-                self.runtime_controls.climate_until_tick = 0
-            else:
-                self.climate.set_forced_season(season_s, self.tick, dur)
-                self.runtime_controls.climate_override = season_s
-                self.runtime_controls.climate_until_tick = self.tick + dur
+            self._cmd_set_climate({"season": payload["climate_override"], "duration": int(payload.get("duration", 200))})
         self._persist_runtime_controls(flush_now=self.paused)
-        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật và lưu bền vững tham số sống")
+        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật và lưu bền vững thiết lập môi trường v7")
+
+    def _cmd_cambrian_burst(self, payload: dict[str, Any]) -> None:
+        """Spawn diverse mutant radiation across all 4 guilds (Cambrian Explosion, delta == 0). # [ALIFE-V7-ENV]"""
+        waves = max(2, min(8, int(payload.get("waves", 4))))
+        roles = ("herbivore", "predator", "scavenger", "waste_eater")
+        if self.governor is not None:
+            for i in range(waves):
+                self.governor.inject_random_branch(self, target_role=roles[i % 4], count=4, reason="Bùng Nổ Kỷ Cambri")
+        self.cache.log_event(self.tick, "MUTANT_BRANCH", "INFO", f"Bùng nổ Kỷ Cambri: gieo {waves * 4} cá thể đa bậc dinh dưỡng (ΔE=0)")
+
+    def _cmd_plant_flora_wave(self, payload: dict[str, Any]) -> None:
+        """Plant fresh .flor primary producer patches into sparse caves (delta == 0). # [ALIFE-V7-ENV]"""
+        from core.validator import BIOME_FOOD_SUBTYPE
+        count = max(1, min(24, int(payload.get("count", 12))))
+        added = 0
+        cands = sorted(self.cache.folders.values(), key=lambda f: f.file_count)
+        for folder in cands:
+            if added >= count or len(self.cache.entities) >= self.settings.max_files - 15:
+                break
+            if folder.file_count >= self.settings.folder_capacity - 20:
+                continue
+            sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
+            rec, raw = make_matter_record(self.cache, folder, ext="flor", energy=220, tick=self.tick, physics=self.settings.physics, rng=self.rng, subtype=sub)
+            try:
+                self.warden.write_file(folder.rel_path, rec.filename, raw, current_tick=self.tick, folder_count=folder.file_count)
+                self.cache.upsert_entity(rec)
+                self.ledger.record_spawn(rec.energy)
+                added += 1
+            except CapacityDeniedError:
+                continue
+        self.cache.log_event(self.tick, "HOMEOSTASIS", "INFO", f"Gieo sóng thực vật +{added} cụm .flor mới (ΔE=0)")
+
+    def _cmd_release_virus_wave(self, payload: dict[str, Any]) -> None:
+        """Release Red Queen .virx bacteriophages into densest caves (delta == 0). # [ALIFE-V7-ENV]"""
+        count = max(1, min(20, int(payload.get("count", 10))))
+        added = 0
+        cands = sorted(self.cache.folders.values(), key=lambda f: -f.file_count)
+        for folder in cands[:count]:
+            if len(self.cache.entities) >= self.settings.max_files - 10:
+                break
+            if self.spawner._spawn_single_matter(self.cache, folder, "virx", 0, self.tick, is_init=False, subtype="PHAG"):
+                added += 1
+        self.cache.log_event(self.tick, "HOMEOSTASIS", "WARNING", f"Phát tán làn sóng thực khuẩn thể +{added} .virx Red Queen")
+
+    def _cmd_reset_env_defaults(self, _payload: dict[str, Any]) -> None:
+        """Restore environment parameters cleanly to defaults (keeps universe running). # [ALIFE-V7-ENV]"""
+        self.live_tick_rate_ms = None
+        self.live_mutation_rate_pct = None
+        self.spawner.food_spawn_override = None
+        self.spawner.food_energy_override = None
+        self.spawner.virx_interval_override = None
+        self.climate.cycle_override = None
+        self.climate.forced_season = None
+        self.guardian.forced_ice_age = False
+        self.speed_multiplier = 1
+        self.runtime_controls = RuntimeControls()
+        self._persist_runtime_controls(flush_now=True)
+        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Đã khôi phục toàn bộ tham số môi trường về mặc định")
 
     def _cmd_set_speed(self, payload: dict[str, Any]) -> None:
         spd = max(1, min(50, int(payload.get("speed", 1))))
@@ -1416,6 +1493,10 @@ class SimulationEngine:
             "INJECT_LINEAGE": self._cmd_inject_lineage,
             "RECOVER_SNAPSHOT": self._cmd_recover_snapshot,
             "UPDATE_LIVE_SETTINGS": self._cmd_update_live_settings,
+            "CAMBRIAN_BURST": self._cmd_cambrian_burst,
+            "PLANT_FLORA_WAVE": self._cmd_plant_flora_wave,
+            "RELEASE_VIRUS_WAVE": self._cmd_release_virus_wave,
+            "RESET_ENV_DEFAULTS": self._cmd_reset_env_defaults,
             "TRIGGER_SELF_TEST": lambda _p: self.governor.start_self_test(self) if self.governor else None,
             "INJECT_MUTANT_BRANCH": lambda p: self.governor.inject_random_branch(
                 self, target_role=str(p.get("role", "auto")), count=max(1, min(12, int(p.get("count", 3)))), reason="Lệnh Đấng Tạo Hóa"
@@ -1463,8 +1544,8 @@ class SimulationEngine:
                 f"Tuyệt chủng toàn vũ trụ tại Tick {self.tick} (Mùa {self.climate.current_season}, còn {foods} .food)",
                 fast_dumps(info).decode("utf-8"),
             )
-            if self.settings.ecology.auto_reseed_on_extinction:
-                self._cmd_reseed_genesis({"count": 12})
+            if self.settings.ecology.auto_reseed_on_extinction or self.runtime_controls.auto_reseed_on_extinction:
+                self._cmd_reseed_genesis({"count": 16})
 
     def _record_metrics(self, *, tick_ms: int, species_count: int) -> None:
         herb = pred = scav = food = dung = pher = virx = inert = 0

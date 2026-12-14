@@ -196,6 +196,13 @@ class EntityRecord:
     last_diet_tag: str = field(default="", repr=False, compare=False)
     parent_species_hash: str = field(default="", repr=False, compare=False)
     last_rich_folder_id: str = field(default="", repr=False, compare=False)
+    trait_profile_cache: Any = field(default=None, repr=False, compare=False)
+
+    def get_trait_profile(self) -> Any:
+        if self.trait_profile_cache is None:
+            from entities.traits_catalog import aggregate_trait_effects
+            self.trait_profile_cache = aggregate_trait_effects(self.get_dna().get("traits"))
+        return self.trait_profile_cache
 
     def get_dna(self) -> dict[str, Any]:
         if self.dna_cache is None and self.dna_json:
@@ -204,6 +211,7 @@ class EntityRecord:
 
     def set_dna(self, dna: dict[str, Any], checksum: str = "") -> None:
         self.dna_cache = dna
+        self.trait_profile_cache = None
         self.dna_json = fast_dumps(dna).decode("utf-8")
         if checksum:
             self.checksum = checksum

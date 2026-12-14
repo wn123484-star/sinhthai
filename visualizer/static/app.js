@@ -269,7 +269,7 @@
     global.GodEyeApi.getControls()
       .then((res) => applyControlsState(res.controls, res.version))
       .catch(() => {});
-    global.GodEyeApi.getUniverse(4500)
+    global.GodEyeApi.getUniverse(6000)
       .then((frame) => {
         canvasCtrl.setData(frame);
         updateHeaderTelemetry(frame);
@@ -290,6 +290,8 @@
       prevTs = now;
       if (activeTab === "universe" && canvasCtrl) {
         canvasCtrl.render(now);
+      } else if (activeTab === "lineage" && tabLineage && typeof tabLineage.tickHalo === "function") {
+        tabLineage.tickHalo(now);
       }
       if (tabTelemetry) {
         tabTelemetry.pushBrowserFrame(dt, canvasCtrl?.frameData?.entities?.length || 0);

@@ -315,8 +315,8 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
 
     def test_v50_54_traits_exact_live_counts_and_phylogeny_api(self) -> None:
         from entities.traits_catalog import TRAIT_SPECS, TRAIT_FAMILIES_VI
-        self.assertGreaterEqual(len(TRAIT_SPECS), 64)
-        self.assertEqual(len(TRAIT_FAMILIES_VI), 8)
+        self.assertGreaterEqual(len(TRAIT_SPECS), 320)
+        self.assertEqual(len(TRAIT_FAMILIES_VI), 16)
 
         settings = load_settings(
             "settings.json",
@@ -335,8 +335,8 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         cat = client.get("/api/traits-catalog")
         self.assertEqual(cat.status_code, 200)
         cat_data = cat.json()
-        self.assertGreaterEqual(cat_data["total"], 64)
-        self.assertEqual(len(cat_data["families"]), 8)
+        self.assertGreaterEqual(cat_data["total"], 320)
+        self.assertEqual(len(cat_data["families"]), 16)
 
         uni = client.get("/api/universe?limit=4500").json()
         m = uni["metrics"]
@@ -404,26 +404,63 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
 
         # Verify /api/controls, /api/health, and /api/universe expose v6.0.0-alife + persisted 20x!
         c_res = client.get("/api/controls").json()
-        self.assertEqual(c_res["version"], "6.0.0-alife")
+        self.assertEqual(c_res["version"], "7.0.0-alife")
         self.assertEqual(c_res["controls"]["speed_multiplier"], 20)
         self.assertTrue(c_res["controls"]["is_paused"])
 
         h_res = client.get("/api/health").json()
-        self.assertEqual(h_res["version"], "6.0.0-alife")
+        self.assertEqual(h_res["version"], "7.0.0-alife")
         self.assertEqual(h_res["controls"]["speed_multiplier"], 20)
 
         u_res = client.get("/api/universe?limit=4500").json()
-        self.assertEqual(u_res["version"], "6.0.0-alife")
+        self.assertEqual(u_res["version"], "7.0.0-alife")
         self.assertEqual(u_res["controls"]["speed_multiplier"], 20)
 
-        # Verify deep phylogeny API includes tree_depth & max_tree_depth >= 1
+        # Verify unlimited CTE phylogeny API includes tree_depth, total_recorded_species & direct_children
         tree = client.get("/api/lineage/tree").json()
         self.assertIn("max_tree_depth", tree)
+        self.assertIn("total_recorded_species", tree)
         self.assertGreaterEqual(tree["max_tree_depth"], 1)
-        self.assertTrue(all("tree_depth" in sp for sp in tree["species"]))
+        self.assertTrue(all("tree_depth" in sp and "direct_children" in sp for sp in tree["species"]))
 
         app.state.queries.close()
         eng2.close()
+
+    def test_v70_320_traits_env_controls_and_cambrian_commands(self) -> None:
+        from entities.traits_catalog import TRAIT_SPECS, TRAIT_FAMILIES_VI, aggregate_trait_effects
+        self.assertEqual(len(TRAIT_SPECS), 320)
+        self.assertEqual(len(TRAIT_FAMILIES_VI), 16)
+        self.assertEqual(len({s.key for s in TRAIT_SPECS}), 320)
+        prof = aggregate_trait_effects({"armor": 2, "silica_hull": 2, "epigenetic_memory": 1, "deep_excavator": 2})
+        self.assertEqual(prof.armor, 4)
+        self.assertEqual(prof.epigenetic_mem, 1)
+        self.assertEqual(prof.dig_bonus, 2)
+
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws9",
+            backup_override=self.tmp / "bk9",
+        )
+        eng = SimulationEngine(settings, seed=2027)
+        _attach_phase2_plugins(eng)
+        eng.run_ticks(20)
+        enqueue_god_command(settings.db_path, "UPDATE_LIVE_SETTINGS", {
+            "bmr_scale_pct": 80, "food_energy_override": 200, "virx_interval_override": 15,
+            "climate_cycle_override": 120, "max_caves_override": 140, "micro_climate_enabled": False,
+        })
+        enqueue_god_command(settings.db_path, "CAMBRIAN_BURST", {"waves": 2})
+        enqueue_god_command(settings.db_path, "PLANT_FLORA_WAVE", {"count": 4})
+        enqueue_god_command(settings.db_path, "RELEASE_VIRUS_WAVE", {"count": 4})
+        eng.step()
+        self.assertEqual(eng.runtime_controls.bmr_scale_pct, 80)
+        self.assertEqual(eng.spawner.food_energy_override, 200)
+        self.assertEqual(eng.spawner.virx_interval_override, 15)
+        self.assertEqual(eng.climate.cycle_override, 120)
+        self.assertEqual(eng.runtime_controls.max_caves_override, 140)
+        self.assertFalse(eng.runtime_controls.micro_climate_enabled)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.close()
 
 
 if __name__ == "__main__":

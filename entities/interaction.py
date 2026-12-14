@@ -42,16 +42,17 @@ def _resolve_armor_bruise(
     """Armored prey survives weaker predator jaws, losing 35% energy cleanly (delta == 0). # [ALIFE-V3-INTERACTION]"""
     phys = engine.settings.physics
     prey_tr = prey.get_dna().get("traits") or {}
-    regen = int(prey_tr.get("regeneration", 0))
+    dp = prey.get_trait_profile()
+    regen = min(3, dp.regen)
     pct = max(18, 35 - regen * 6)
     bruise = max(10, (prey.energy * pct) // 100)
     bruise = min(prey.energy - 4, bruise)
     if bruise <= 0:
         return
-    # Spines counter-damage: thorny prey reflects integer recoil onto attacker (delta == 0!)
-    spines = int(prey_tr.get("spines", 0))
+    # Spines counter-damage: thorny prey reflects integer recoil onto attacker (delta == 0!) # [ALIFE-V7-TRAITS]
+    spines = min(4, dp.spines)
     if spines > 0 and predator.energy > 12:
-        recoil = min(predator.energy - 5, spines * 8)
+        recoil = min(predator.energy - 5, spines * 7)
         predator.energy -= recoil
         engine.ledger.record_poison(recoil)
         engine.cache.mark_entity_dirty(predator.entity_id)
@@ -80,15 +81,15 @@ def _resolve_predation_defenses(
     src_dna: dict[str, Any],
     io_ops: list[IOOperation],
 ) -> bool:
-    """Resolve toxins, flora refuge, stealth/evasion, and armor vs ferocity; returns True if attack aborted. # [ALIFE-V5-TRAITS]"""
-    src_traits = src_dna.get("traits") or {}
+    """Resolve toxins, flora refuge, stealth/evasion, and armor vs ferocity via O(1) 320-trait profiles. # [ALIFE-V7-TRAITS]"""
+    sp = src.get_trait_profile()
+    dp = dst.get_trait_profile()
     dst_dna = dst.get_dna()
-    dst_traits = dst_dna.get("traits") or {}
     toxic_hash = str(dst_dna.get("toxic_hash", ""))
-    antitoxin = int(src_traits.get("antitoxin", 0))
-    detox = int(src_traits.get("detox_liver", 0))
+    antitoxin = min(3, sp.antitoxin)
+    detox = min(3, sp.detox)
     if toxic_hash and antitoxin < 2:
-        raw_pen = engine.settings.physics.toxic_poison_penalty + int(dst_traits.get("toxin_synthesis", 0)) * 12
+        raw_pen = engine.settings.physics.toxic_poison_penalty + min(4, dp.toxin_power) * 10
         eff_pen = max(10, raw_pen // (3 + detox)) if (antitoxin == 1 or detox >= 1) else raw_pen
         penalty = min(src.energy, eff_pen)
         src.energy -= penalty
@@ -103,8 +104,7 @@ def _resolve_predation_defenses(
         if antitoxin == 0:
             return True
 
-    # Holling Type-III Natural Flora Prey Refuge (countered partially by predator pincer)
-    pincer = int(src_traits.get("pincer", 0))
+    pincer = min(3, sp.pincer)
     f_eids = engine.cache.folder_entities.get(src.folder_id, ())
     has_lush_flora = any(
         eid in engine.cache.entities and engine.cache.entities[eid].ext == "flor" and engine.cache.entities[eid].energy >= 120
@@ -116,24 +116,23 @@ def _resolve_predation_defenses(
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
             and not engine.cache.entities[eid].is_dead and ".cell" not in engine.cache.entities[eid].get_dna().get("digest", [])
         )
-        hide_prob = max(0.20, 0.55 - pincer * 0.14)
+        hide_prob = max(0.18, 0.55 - pincer * 0.12)
         if prey_here <= 2 and engine.rng.random() < hide_prob:
             engine.cache.push_fx({"type": "FLORA_HIDE", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
             return True
 
-    # Cognitive & Sensory Arms Race (camouflage, threat_radar, buoyancy vs electro_sense, pack_hunt, ambush, acid_spit)
-    pred_vis = int(src_dna.get("vision", 0)) + int(src_traits.get("electro_sense", 0))
+    pred_vis = int(src_dna.get("vision", 0)) + min(3, sp.electro_sense)
     prey_vis = int(dst_dna.get("vision", 0))
-    evade_score = int(dst_traits.get("camouflage", 0)) + int(dst_traits.get("threat_radar", 0)) + int(dst_traits.get("buoyancy", 0))
-    if (prey_vis >= 2 and prey_vis > pred_vis) or evade_score > int(src_traits.get("electro_sense", 0)) + 1:
-        dodge_p = min(0.45, 0.16 + max(0, evade_score - int(src_traits.get("electro_sense", 0))) * 0.06)
+    evade_score = min(6, dp.evasion)
+    if (prey_vis >= 2 and prey_vis > pred_vis) or evade_score > min(4, sp.electro_sense) + 1:
+        dodge_p = min(0.45, 0.16 + max(0, evade_score - min(4, sp.electro_sense)) * 0.05)
         if engine.rng.random() < dodge_p:
             engine.cache.push_fx({"type": "FLORA_HIDE", "tick": engine.tick, "folder_id": src.folder_id, "src_id": src.entity_id, "dst_id": dst.entity_id})
             return True
 
-    acid_eff = max(0, int(src_traits.get("acid_spit", 0)) - int(dst_traits.get("acid_resist", 0)))
+    acid_eff = max(0, min(4, sp.armor_pierce) - min(3, dp.acid_resist))
     colony_armor = 0
-    if int(dst_traits.get("colony_fusion", 0)) >= 1:
+    if dp.colony_fusion > 0:
         kin_def = sum(
             1 for eid in f_eids
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
@@ -141,12 +140,12 @@ def _resolve_predation_defenses(
         )
         if kin_def >= 2:
             colony_armor = 1
-    prey_armor = max(0, int(dst_traits.get("armor", 0)) + int(dst_traits.get("bio_shield", 0)) + colony_armor - acid_eff)
-    pred_ferocity = int(src_traits.get("ferocity", 0)) + int(src_traits.get("jaw_crush", 0)) + (1 if int(src_traits.get("venom_gland", 0)) >= 2 else 0)
+    prey_armor = max(0, min(6, dp.armor) + colony_armor - acid_eff)
+    pred_ferocity = min(6, sp.ferocity) + (1 if sp.armor_pierce >= 2 else 0)
     cur_f = engine.cache.folders.get(src.folder_id)
-    if int(src_traits.get("ambush", 0)) >= 1 and cur_f is not None and cur_f.level >= 3:
+    if sp.ambush > 0 and cur_f is not None and cur_f.level >= 3:
         pred_ferocity += 1
-    if int(src_traits.get("pack_hunt", 0)) >= 1:
+    if sp.pack_hunt > 0:
         kin_preds = sum(
             1 for eid in f_eids
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
@@ -196,13 +195,12 @@ def handle_eat_interaction(
     if f".{dst.ext}" not in digest:
         return True
 
-    # Contact with .virx: viral_phage_shield neutralizes phage; otherwise infects predator # [ALIFE-V6-REDQUEEN]
+    # Contact with .virx: aggregated vir_shield neutralizes phage; thick_mem halves duration # [ALIFE-V7-TRAITS]
     if dst.ext == "virx":
-        src_tr = src_dna.get("traits") or {}
-        phage_shield = int(src_tr.get("viral_phage_shield", 0)) + int(src_tr.get("vir_immunity", 0))
-        if phage_shield < 2:
+        sp = src.get_trait_profile()
+        if sp.vir_shield < 2:
             dur = engine.settings.physics.virus_duration_ticks
-            if int(src_tr.get("thick_membrane", 0)) >= 1 or phage_shield == 1:
+            if sp.thick_mem >= 1 or sp.vir_shield == 1:
                 dur = max(12, dur // 2)
             src.infected_until_tick = engine.tick + dur
             engine.cache.mark_entity_dirty(src.entity_id)

@@ -157,13 +157,12 @@ def _plan_eat(
 
 
 def _effective_vision(engine: SimulationEngine, ent: EntityRecord) -> int:
-    """Echolocation (+1 in L2..L5) & optic_fovea (+1 everywhere) boost sensory depth. # [ALIFE-V6-TRAITS]"""
-    dna = ent.get_dna()
-    vision = int(dna.get("vision", 0))
-    traits = dna.get("traits") or {}
-    if int(traits.get("optic_fovea", 0)) >= 1:
+    """Aggregated 320-trait vision boosts (+1 everywhere for vision_all, +1 in L2..L5 for vision_deep). # [ALIFE-V7-TRAITS]"""
+    vision = int(ent.get_dna().get("vision", 0))
+    prof = ent.get_trait_profile()
+    if prof.vision_all > 0:
         vision = min(3, vision + 1)
-    if int(traits.get("echolocation", 0)) >= 1:
+    if prof.vision_deep > 0:
         cur = engine.cache.folders.get(ent.folder_id)
         if cur is not None and cur.level >= 2:
             vision = min(3, vision + 1)
@@ -226,7 +225,7 @@ def _plan_seek_food(engine: SimulationEngine, ent: EntityRecord, step: int, max_
     cur_score = _folder_food_score(smap, ent.folder_id, digest, ent)
     best_fid = ""
     best_val = cur_score
-    epi_mem = int((dna.get("traits") or {}).get("epigenetic_memory", 0)) >= 1 or int((dna.get("traits") or {}).get("memory_trace", 0)) >= 1
+    epi_mem = ent.get_trait_profile().epigenetic_mem > 0
     mem_fid = ent.last_rich_folder_id
     for f in visible:
         if f.folder_id == ent.folder_id:
@@ -386,6 +385,17 @@ def _cond_crowded(eng: SimulationEngine, ent: EntityRecord) -> bool:
     return (fs.cell_count if fs is not None else 0) >= 20
 
 
+def _plan_forage_memory(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
+    """Use epigenetic memory to head back toward last rich foraging cave if visible, else SEEK_FOOD. # [ALIFE-V7-AI]"""
+    mem_fid = ent.last_rich_folder_id
+    if mem_fid and mem_fid != ent.folder_id and mem_fid in engine.cache.folders:
+        vision = max(1, _effective_vision(engine, ent))
+        visible_ids = {f.folder_id for f in engine.biomes.visible_folders(engine.cache, ent.folder_id, vision)}
+        if mem_fid in visible_ids:
+            return ActionIntent(op="SEEK_FOOD", src_id=ent.entity_id, dst_id=mem_fid, ap_step=step, src_max_ap=max_ap, meta={"target_folder_id": mem_fid})
+    return _plan_seek_food(engine, ent, step, max_ap)
+
+
 def _cond_pher_food(eng: SimulationEngine, ent: EntityRecord) -> bool:
     fs = _get_sense_map(eng).get(ent.folder_id)
     return (fs.pher_food if fs is not None else 0) > 0
@@ -396,6 +406,27 @@ def _cond_pher_warn(eng: SimulationEngine, ent: EntityRecord) -> bool:
     return (fs.pher_warn if fs is not None else 0) > 0
 
 
+def _cond_injured(_eng: SimulationEngine, ent: EntityRecord) -> bool:
+    return ent.energy < 95
+
+
+def _cond_rich_cave(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    digest = set(ent.get_dna().get("digest", [".food"]))
+    return _folder_food_score(_get_sense_map(eng), ent.folder_id, digest, ent) >= 400
+
+
+def _cond_alone(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    fs = _get_sense_map(eng).get(ent.folder_id)
+    if fs is None:
+        return True
+    return fs.cell_count <= 2
+
+
+def _cond_deep(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    f = eng.cache.folders.get(ent.folder_id)
+    return f is not None and f.level >= 3
+
+
 CONDITION_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord], bool]] = {
     "IF_HUNGRY": _cond_hungry,
     "IF_READY": _cond_ready,
@@ -404,6 +435,10 @@ CONDITION_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord], bool]] 
     "IF_CROWDED": _cond_crowded,
     "IF_PHER_FOOD": _cond_pher_food,
     "IF_PHER_WARN": _cond_pher_warn,
+    "IF_INJURED": _cond_injured,
+    "IF_RICH_CAVE": _cond_rich_cave,
+    "IF_ALONE": _cond_alone,
+    "IF_DEEP": _cond_deep,
 }
 
 INSTINCT_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord, int, int], ActionIntent]] = {
@@ -413,10 +448,12 @@ INSTINCT_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord, int, int]
     "MOVE_SIDE": _plan_simple("MOVE_SIDE", 2),
     "FOLLOW_PHEROMONE": _plan_follow_pheromone,
     "EMIT_PHEROMONE": _plan_simple("EMIT_PHEROMONE", 1),
+    "SIGNAL_ALARM": _plan_simple("EMIT_PHEROMONE", 1),
     "REPRODUCE": _plan_simple("REPRODUCE", 1),
     "DIG": _plan_simple("DIG", 1),
     "RANDOM_WALK": _plan_simple("RANDOM_WALK", 1),
     "SEEK_FOOD": _plan_seek_food,
+    "FORAGE_MEMORY": _plan_forage_memory,
     "HUNT_PREY": _plan_hunt_prey,
     "FLEE_PREDATOR": _plan_flee_predator,
     "SHARE_KIN": _plan_share_kin,

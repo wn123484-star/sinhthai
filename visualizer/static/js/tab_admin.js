@@ -54,9 +54,12 @@
       }
 
       const cmdMap = [
-        ["btn-adm-food", "RAIN_FOOD", { count: 40, energy: 100 }, "Đã rải mưa 40 gói .food!"],
+        ["btn-adm-food", "RAIN_FOOD", { count: 60, energy: 140 }, "Đã rải mưa 60 gói .food giàu năng lượng!"],
+        ["btn-adm-cambrian", "CAMBRIAN_BURST", { waves: 4 }, "Đã kích hoạt Bùng Nổ Kỷ Cambri (+16 sinh vật đa bậc dinh dưỡng, ΔE=0)!"],
+        ["btn-adm-flora-wave", "PLANT_FLORA_WAVE", { count: 12 }, "Đã gieo Sóng Thực Vật (+12 cụm .flor mới, ΔE=0)!"],
+        ["btn-adm-virus-wave", "RELEASE_VIRUS_WAVE", { count: 10 }, "Đã thả Làn Sóng Thực Khuẩn Thể (+10 .virx Red Queen)!"],
         ["btn-adm-selftest", "TRIGGER_SELF_TEST", {}, "Đã kích hoạt chu kỳ Tự Kiểm Thử (0 Can Thiệp)!"],
-        ["btn-adm-mutant", "INJECT_MUTANT_BRANCH", { role: "auto", count: 3 }, "Đã thả nhánh tiến hóa ngẫu nhiên mới + cơ chất!"],
+        ["btn-adm-mutant", "INJECT_MUTANT_BRANCH", { role: "auto", count: 4 }, "Đã thả nhánh tiến hóa ngẫu nhiên mới + cơ chất!"],
         ["btn-adm-revive", "REVIVE_BEST_ELITE", { role: "any", count: 4 }, "Đã hồi sinh giống ưu tú điểm cao nhất!"],
         ["btn-adm-rescue", "RESCUE_STRANDED", {}, "Đã giải cứu cá thể kẹt, thu hồi thức ăn thiu & đồng bộ DB!"],
         ["btn-adm-winter", "SET_CLIMATE", { season: "WINTER", duration: 200 }, "Đã ép Mùa Đông (200 ticks, lưu bền vững)!"],
@@ -66,6 +69,7 @@
         ["btn-adm-ice", "TRIGGER_ICE_AGE", { active: true }, "Đã bật Kỷ Băng Hà thử nghiệm (BMR x10, lưu bền vững)!"],
         ["btn-adm-ice-off", "TRIGGER_ICE_AGE", { active: false }, "Đã tắt Kỷ Băng Hà ép buộc!"],
         ["btn-adm-collapse", "COLLAPSE_FOLDER", {}, "Đã kích hoạt đánh sập 1 hang + Buffer 1.000!"],
+        ["btn-adm-reset-env", "RESET_ENV_DEFAULTS", {}, "Đã khôi phục toàn bộ thông số môi trường về mặc định!"],
       ];
       for (const [id, cmd, payload, msg] of cmdMap) {
         const el = document.getElementById(id);
@@ -88,9 +92,16 @@
             await global.GodEyeApi.sendCommand("UPDATE_LIVE_SETTINGS", {
               tick_rate_ms: Number(document.getElementById("inp-tune-delay").value || 50),
               mutation_rate_pct: Number(document.getElementById("inp-tune-mut").value || 3),
-              food_spawn_per_biome: Number(document.getElementById("inp-tune-food").value || 3),
+              food_spawn_per_biome: Number(document.getElementById("inp-tune-food").value || 5),
+              food_energy_override: Number(document.getElementById("inp-tune-food-e").value || 150),
+              bmr_scale_pct: Number(document.getElementById("inp-tune-bmr").value || 100),
+              virx_interval_override: Number(document.getElementById("inp-tune-virx").value || 30),
+              climate_cycle_override: Number(document.getElementById("inp-tune-season").value || 180),
+              max_caves_override: Number(document.getElementById("inp-tune-caves").value || 128),
+              micro_climate_enabled: Boolean(document.getElementById("chk-tune-micro")?.checked),
+              auto_reseed_on_extinction: Boolean(document.getElementById("chk-tune-autoreseed")?.checked),
             });
-            global.GodEyeApi.showToast("Đã cập nhật tham số sống theo thời gian thực!");
+            global.GodEyeApi.showToast("Đã lưu bền vững toàn bộ thiết lập môi trường v7!");
           } catch (err) {
             global.GodEyeApi.showToast(err.message, true);
           }
@@ -176,17 +187,27 @@
       setIfIdle("inp-tune-delay", ctrl.tick_rate_ms);
       setIfIdle("inp-tune-mut", ctrl.mutation_rate_pct);
       setIfIdle("inp-tune-food", ctrl.food_spawn_per_biome);
+      setIfIdle("inp-tune-food-e", ctrl.food_energy_override);
+      setIfIdle("inp-tune-bmr", ctrl.bmr_scale_pct);
+      setIfIdle("inp-tune-virx", ctrl.virx_interval_override);
+      setIfIdle("inp-tune-season", ctrl.climate_cycle_override);
+      setIfIdle("inp-tune-caves", ctrl.max_caves_override);
+      const chkMicro = document.getElementById("chk-tune-micro");
+      if (chkMicro && document.activeElement !== chkMicro) chkMicro.checked = ctrl.micro_climate_enabled !== false;
+      const chkAuto = document.getElementById("chk-tune-autoreseed");
+      if (chkAuto && document.activeElement !== chkAuto) chkAuto.checked = Boolean(ctrl.auto_reseed_on_extinction);
 
       const stEl = document.getElementById("admin-controls-status");
       if (stEl) {
         const runStr = ctrl.is_paused ? "⏸️ Đang tạm dừng" : "▶️ Đang chạy nền";
-        const spdStr = `⚡ Tốc độ ${ctrl.speed_multiplier || 1}x`;
-        const delayStr = ctrl.tick_rate_ms != null ? `${ctrl.tick_rate_ms}ms` : "Mặc định";
-        const mutStr = ctrl.mutation_rate_pct != null ? `${ctrl.mutation_rate_pct}%` : "Tự động";
-        const foodStr = ctrl.food_spawn_per_biome != null ? `${ctrl.food_spawn_per_biome}/hang` : "Tự động";
-        const climStr = ctrl.climate_override ? `Ép ${ctrl.climate_override}` : "Tự động";
-        const iceStr = ctrl.forced_ice_age ? " • 🧊 Kỷ Băng Hà BẬT" : "";
-        stEl.textContent = `🔒 Trạng thái lưu máy chủ: ${runStr} • ${spdStr} • Nhịp ${delayStr} • Đột biến ${mutStr} • Thức ăn ${foodStr} • Khí hậu ${climStr}${iceStr}`;
+        const spdStr = `⚡ ${ctrl.speed_multiplier || 1}x`;
+        const bmrStr = `BMR ${ctrl.bmr_scale_pct || 100}%`;
+        const mutStr = ctrl.mutation_rate_pct != null ? `Đột biến ${ctrl.mutation_rate_pct}%` : "Đột biến Auto";
+        const foodStr = ctrl.food_spawn_per_biome != null ? `Thức ăn ${ctrl.food_spawn_per_biome}/hang` : "Thức ăn Auto";
+        const cavesStr = `Hang ≤${ctrl.max_caves_override || 128}`;
+        const climStr = ctrl.climate_override ? `Ép ${ctrl.climate_override}` : "Khí hậu Auto";
+        const iceStr = ctrl.forced_ice_age ? " • 🧊 Kỷ Băng Hà" : "";
+        stEl.textContent = `🔒 Đang áp dụng bền vững: ${runStr} • ${spdStr} • ${bmrStr} • ${mutStr} • ${foodStr} • ${cavesStr} • ${climStr}${iceStr}`;
       }
     }
 

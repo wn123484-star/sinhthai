@@ -137,3 +137,21 @@
   - Unit tests v3–v6 (gồm `test_v60_persistent_controls_64_traits_deep_phylogeny_and_nocache`): **8/8 PASS** (tổng **35/35** toàn dự án).
   - `audit_godeye.py --strict`: **PASS** (`avg_frame = 0,016 ms`, **`state = 0,056 ms`**, `lineage = 4,683 ms`, `36/36` hang, `0` lock, `ΔE = 0`).
   - Đo thực tế 1.000–1.500 ticks: **chiều sâu phả hệ `27–35` tầng (`98,1–99,2%` liên kết)**, **Thị giác `1,92/3`**, **`DIG 13,0%`**, **`.virx` hoạt động `96,1%`**, **`43/64` thuộc tính bùng phát ở Tick 1.000**, **IQ Max `100/100`**, **Shannon `H' = 3,937`**, **`ΔE = 0`**.
+
+## 12. Bản Phát Hành `v7.0.0-alife` — Siêu Tiến Hóa 320 Thuộc Tính, Quần Thể Hàng Nghìn Cá Thể, Phả Hệ Toàn Màn Hình & Trung Tâm Môi Trường
+- **Mở Rộng 64 → 320 Thuộc Tính Sinh Học Thực Thụ (16 Họ Chuyên Sâu × 20 Thuộc Tính)** (`entities/traits_catalog.py`, `core/state_db.py`, `entities/interaction.py`, `core/engine.py`):
+  - 16 họ sinh học: *Cấu Trúc Vỏ & Giáp, Vũ Khí & Săn Mồi, Giác Quan & Định Vị, Thần Kinh & Trí Tuệ, Tiêu Hóa & Enzyme, Năng Lượng & Dự Trữ, Miễn Dịch & Sinh Hóa, Độc Tố & Ngụy Trang, Nhiệt & Khí Hậu, Thủy Sinh & Áp Suất, Địa Chất & Đào Hầm, Cộng Sinh Thực Vật & Nấm, Xã Hội & Bầy Đàn, Biểu Sinh & Đa Bào, Sinh Sản & Bào Tử, Giao Tiếp & Văn Hóa*.
+  - Kiến trúc tổng hợp `TraitEffectProfile` hướng dữ liệu `O(k)` lưu đệm trên từng `EntityRecord` giúp đánh giá toàn bộ 320 thuộc tính trong ~2 micro-giây (`ΔE = 0` tuyệt đối), hỗ trợ tới **28 thuộc tính/cá thể** và **28 lệnh não AI tự nhiên** (`FORAGE_MEMORY`, `SIGNAL_ALARM`, `IF_INJURED`, `IF_RICH_CAVE`, `IF_ALONE`, `IF_DEEP`).
+- **Mở Rộng Sức Tải Cho Quần Thể Hàng Nghìn Cá Thể (1.000–4.000+ Cá Thể Sống)**:
+  - Nâng sinh khối nền (`.flor` 140, `.myco` 72, `.vent` 28, `.seed` 110, nguồn `.food` động tối đa 3.000, trần hang cấu hình tới 160, server `20.000` tệp / `19.000` Kỷ Băng Hà, WS stream 6.000 thực thể với ưu tiên 3.600 `.cell`).
+- **Phả Hệ Không Giới Hạn Chiều Sâu, Chống Nhảy Vị Trí, Hào Quang Loài Sống & Toàn Màn Hình Thông Minh (`visualizer/queries.py`, `tab_lineage.js`, `styles.css`)**:
+  - Truy vấn tổ tiên bằng **SQLite Recursive CTE (`WITH RECURSIVE`)** không giới hạn số tầng, bổ sung `total_recorded_species` và `direct_children`.
+  - Chống nhảy vị trí tuyệt đối (sắp xếp bất biến theo `first_tick + species_hash`, cập nhật số liệu tại chỗ khi cấu trúc cây không đổi), sửa lỗi cắt dải tầng ngang bằng vẽ toàn chiều rộng màn hình, thêm công tắc **`Gộp chuỗi đơn`** thu gọn nhánh trung gian tuyệt chủng.
+  - Bật **vòng hào quang nhịp thở phát sáng** cho mọi loài đang sống, tích hợp **Chế Độ Toàn Màn Hình Phả Hệ (`⛶ Toàn màn hình`, phím `Esc` thoát)** kèm **Mini-Map tương tác** và **Ngăn Kéo Hồ Sơ Chi Tiết Loài** (chuỗi tổ tiên nhấp nhảy nhanh, 320 thuộc tính, não Brain, Chắt lọc / So sánh / Cấy +4 trực tiếp).
+- **Trung Tâm Thiết Lập Môi Trường Mở Rộng (`core/runtime_controls.py`, `tab_admin.js`)**:
+  - Bổ sung tốc độ **`50x`**, 12+ tham số sống lưu bền vững (`nhịp tick`, `đột biến 1–40%`, `rơi thức ăn`, `năng lượng .food`, `hệ số BMR toàn cầu 50–300%`, `chu kỳ dịch .virx`, `chu kỳ mùa`, `trần hang 24–160`, `áp lực vi khí hậu`, `tự tái khởi sinh`) cùng 4 lệnh sự kiện lớn (`🌋 Bùng Nổ Kỷ Cambri`, `🌿 Sóng Thực Vật .flor`, `🦠 Xả Dịch .virx`, `♻️ Mặc định môi trường`).
+- **Kết Quả Kiểm Định `v7.0.0-alife`**:
+  - `audit_alife_core.py --strict`: **PASS** (`48` tệp, `0` vi phạm).
+  - Unit tests v3–v7: **9/9 PASS** (gồm `test_v70_320_traits_env_controls_and_cambrian_commands`).
+  - `audit_godeye.py --strict`: **PASS** (`avg_frame = 0,038 ms`, `state = 0,088 ms`, `36/36` hang, `0` lock, `ΔE = 0`).
+  - Bài đo thực tế 1.200 ticks: **đỉnh `1.451` cá thể (cuối `868`)**, **`219` loài sống đồng thời** (`5.488` dòng gen lịch sử), **`126` hang**, **chiều sâu phả hệ `44` tầng**, **`148/320` thuộc tính bùng phát đồng thời**, Thị giác **`1,64/3`**, Tư duy `IF_*` **`95,4%`**, `DIG` **`94,9%`**, **Shannon `H' = 4,728`**, điểm **`100/100`**, **`ΔE = 0`**.

@@ -32,6 +32,10 @@ ALLOWED_GOD_COMMANDS = frozenset({
     "INJECT_LINEAGE",
     "RECOVER_SNAPSHOT",
     "UPDATE_LIVE_SETTINGS",
+    "CAMBRIAN_BURST",
+    "PLANT_FLORA_WAVE",
+    "RELEASE_VIRUS_WAVE",
+    "RESET_ENV_DEFAULTS",
     "TRIGGER_SELF_TEST",
     "INJECT_MUTANT_BRANCH",
     "REVIVE_BEST_ELITE",
@@ -63,7 +67,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "6.0.0-alife",
+            "version": "7.0.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }
@@ -88,12 +92,12 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
 
     @app.get("/api/controls")
     def api_controls() -> dict[str, Any]:
-        return {"version": "6.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
+        return {"version": "7.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
 
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:
         st = _safe_query(queries.get_state_summary)
-        st["version"] = "6.0.0-alife"
+        st["version"] = "7.0.0-alife"
         st["controls"] = _safe_query(queries.get_runtime_controls)
         return st
 
@@ -273,7 +277,7 @@ def _register_ws_route(app: FastAPI, queries: GodEyeQueries, db_path: Path, ws_i
             while True:
                 if db_path.exists():
                     try:
-                        raw_frame = queries.get_universe_frame_json(entity_limit=4500)
+                        raw_frame = queries.get_universe_frame_json(entity_limit=6000)
                         await websocket.send_text(raw_frame)
                         bytes_sent += len(raw_frame)
                         elapsed = time.perf_counter() - window_start
@@ -308,7 +312,7 @@ def create_godeye_app(
         finally:
             queries.close()
 
-    app = FastAPI(title="A-Life GodEye Studio v6.0", version="6.0.0", lifespan=_lifespan)
+    app = FastAPI(title="A-Life GodEye Studio v7.0", version="7.0.0", lifespan=_lifespan)
     app.state.queries = queries
     app.state.ws_kbps = 0.0
 
