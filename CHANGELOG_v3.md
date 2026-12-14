@@ -102,3 +102,21 @@
   - `audit_alife_core --strict`: **PASS** (`46` tệp, `0` vi phạm); `unittest`: **`33/33` OK**; `audit_godeye --strict`: **PASS** (`0,031 ms` / `15.000` thực thể, `ΔE = 0`).
   - **Lab 5.000 Ticks (`reports/lab_5000_report.txt`)**: Dân số tăng gần **3x** (`TB = 195,1`, **đỉnh `431` cá thể**, cuối Tick 5.000 giữa Hạn Hán còn `186` cá thể đủ 4 bậc `115/64/2/5` phủ `61` hang tận `L5`), **khan hiếm `.food` = `0,0%`** (`TB = 142,4`), xuất hiện loài săn mồi thông minh **`APEX_IQ` (`Fit = 1168`, `Max IQ = 65`)**, `1.273` loài xác nhận, điểm `TB = 98,5/100` (`Cuoi = 100/100`), **Tự Kiểm Thử ĐẠT `21/25`**, `ΔE = 0` trên `25.419.769 E`.
   - **Lab v3 Homeostasis 3.200 Ticks + Cú Sốc Kép (`--strict`)**: **PASS** (`final_cells = 281` đủ 4 bậc `195/35/1/50`, `dominant_share = 69,4%`, **`shannon_h = 3,357`**, `final_eco_score = 100/100`, **`passed_self_tests = 14/16`**, `ΔE = 0`).
+
+## 10. Bản Phát Hành `v5.0.0-alife` — Hệ Sinh Thái Tiến Hóa Mở 54 Thuộc Tính, Quần Thể >500 Cá Thể & GodEye Studio Khoa Học
+- **Mở rộng 8 → 54 Thuộc Tính Sinh Học Thực Thụ (7 Nhóm Chuyên Sâu)** (`entities/traits_catalog.py`):
+  - 7 họ sinh học: Phòng Thủ & Cấu Trúc (8), Săn Mồi & Vũ Khí (8), Chuyển Hóa & Cộng Sinh (8), Miễn Dịch & Sinh Hóa (7), Khí Hậu & Địa Hình (8), Giác Quan & Thần Kinh (8), Xã Hội & Sinh Sản (7).
+  - Toàn bộ 54 thuộc tính đều có cơ chế vật lý số nguyên thực (`ΔE = 0`), mở khóa ăn tạp tự do (`enzyme_flex`), cộng tác săn bầy (`pack_hunt`), phục kích hang sâu (`ambush`), định vị siêu âm hang L2–L5 (`echolocation`), phản gai (`spines`), khuếch đại mùi (`pheromone_amp`), tăng trần dự trữ năng lượng (`calcification`/`fat_reserve`), dệt bào tử (`seed_weaver`), tối ưu nguyên phân và bảo vệ DNA (`mutagen_repair`).
+- **Hỗ Trợ Quần Thể >500–1.200 Cá Thể Sống Đồng Thời & Tối Ưu Chống Rò Rỉ RAM 24/7**:
+  - Tái cân bằng chi phí BMR phức tạp ở thế hệ sâu + nâng sức tải sinh quyển (`.flor` 96, `.myco` 48, `.vent` 18, `.seed` 72, hang sâu 96) + tối ưu O(k) `normalize_traits`, O(1) `compute_dynamic_bmr`, kiểm soát nguyên phân và O(1) `FolderSense` tăng tốc toàn bộ suite kiểm thử **5,3x**.
+  - Giới hạn bộ đệm `_morph_cache`/`_svg_cache`/`_guild_cache` (1.500 mục), dọn `cache.species` đã tuyệt chủng, và `PRAGMA wal_checkpoint(TRUNCATE)` + `shrink_memory` giúp RAM chạy 24/7 phẳng ổn định trên máy chủ 1-vCPU / 1,9 GiB.
+- **Đại Tu Toàn Diện GodEye Studio v5.0 (100% Đồng Bộ Số Liệu & Cây Phát Sinh Cladogram)**:
+  - Sửa triệt để lỗi đếm trùng `waste_eater` và lệch số liệu giữa Header / Tab 1 / Tab 2 / Tab 3 bằng truy vấn chỉ mục phủ đơn (`idx_entities_dead`, `< 13ms` trên 15.000 dòng), hiển thị đủ 4 bậc dinh dưỡng độc lập (`Ăn cỏ • Ăn thịt • Dọn xác • Lọc cơ chất`) và trần sức chứa tệp động.
+  - Viết lại hoàn toàn **Cây Phát Sinh Chủng Loại Tương Tác (`tab_lineage.js`)**: bố cục Cladogram phân tầng không chồng lấn (kéo Pan, cuộn Zoom, `+`/`−`/`Fit`, 3 chế độ xem gồm `Loài đang sống + Tổ tiên trực hệ`, nhãn đột biến `+thuộc tính` ngay trên nhánh, bảng Hồ Sơ Phân Loại khi nhấp/rê chuột).
+  - Bổ sung **Bản Đồ 54 Thuộc Tính (7 Nhóm Sinh Học)** trên Tab 3 (`GET /api/traits-catalog`) và Kính Hiển Vi Việt hóa toàn bộ 54 thuộc tính kèm mô tả cơ chế.
+- **Kết Quả Kiểm Định Toàn Diện `v5.0.0-alife` (100% Thực Đo)**:
+  - `compileall` + `audit_alife_core.py --strict`: **PASS** (`47` tệp, `0` vi phạm AST/Sandbox/Năng lượng).
+  - Toàn bộ **34/34 Unit Tests (v1–v5)**: **PASS**.
+  - `audit_godeye.py --strict`: **PASS** (`avg_frame = 0,010 ms`, `state = 12,551 ms`, `lineage = 4,467 ms`, `36/36` hang phủ đầy, `0` lỗi lock SQLite trên 12 luồng đọc song song, `ΔE = 0`).
+  - **Lab 5.000 Ticks (`reports/lab_5000_report.txt`)**: **0 lần tuyệt chủng**, dân số **TB `602,1` / Đỉnh `1.206` / Cuối `686`** (`408` cỏ • `167` thịt • `7` xác • `104` lọc), **49/54 thuộc tính** biểu hiện đồng thời, **IQ TB `51,8` / Max `84`**, **Shannon `H' = 3,894`**, **94 hang (L5)**, Tự Kiểm Thử **Đạt 22/24** (`100/100`), **`ΔE = 0`** trên `56.466.083` năng lượng.
+  - **Lab Homeostasis 3.200 Ticks + Cú Sốc Kép (`--strict`)**: **PASS** (`100/100` điểm ở mọi mốc, **`54/54` thuộc tính đều đã bùng phát tự nhiên**, `dominant_share = 47,0%`, `shannon_h = 3,470`, `passed_self_tests = 15/16`, `ΔE = 0`).

@@ -9,10 +9,10 @@ from core.warden import CapacityDeniedError
 from entities.base_matter import make_matter_record
 
 
-MAX_WORLD_MYCO = 22
-MAX_WORLD_VENTS = 8
-MYCO_MAX_ENERGY = 380
-VENT_MAX_ENERGY = 420
+MAX_WORLD_MYCO = 48
+MAX_WORLD_VENTS = 18
+MYCO_MAX_ENERGY = 420
+VENT_MAX_ENERGY = 460
 VENT_BIOMES = frozenset({"BIEN", "HANG", "SAMAC", "TUYET"})
 MYCO_BIOMES = frozenset({"DAM", "HANG", "RUNG"})
 
@@ -106,7 +106,7 @@ def _step_mycelium(
         if engine.tick % 3 == 0:
             space = max(0, MYCO_MAX_ENERGY - myc.energy)
             if space > 0:
-                gain = min(space, (8 if folder.level >= 2 else 6) * 3)
+                gain = min(space, (11 if folder.level >= 2 else 9) * 3)
                 myc.energy += gain
                 myc.updated_tick = engine.tick
                 engine.ledger.record_spawn(gain)
@@ -145,13 +145,13 @@ def _step_mycelium(
 
         # Bud energy-rich .food_MYCO spores inside deep L2-L5 & damp caves (delta == 0!)
         if (
-            myc.energy >= 195
-            and local_foods < 18
-            and food_total < 560
+            myc.energy >= 185
+            and local_foods < 32
+            and food_total < 1480
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
-            pkt_e = 130
+            pkt_e = 145
             myc.energy -= pkt_e
             cache.mark_entity_dirty(myc.entity_id)
             rec, raw = make_matter_record(
@@ -180,7 +180,7 @@ def _step_vents_and_colonize(engine: Any, vents: list[EntityRecord], mycos: list
         if folder is None:
             continue
         if engine.tick % 3 == 0:
-            gain_step = (14 if season in ("WINTER", "DROUGHT") else 11) * 3
+            gain_step = (18 if season in ("WINTER", "DROUGHT") else 15) * 3
             space = max(0, VENT_MAX_ENERGY - vent.energy)
             if space > 0:
                 g = min(space, gain_step)
@@ -194,14 +194,14 @@ def _step_vents_and_colonize(engine: Any, vents: list[EntityRecord], mycos: list
             if eid in cache.entities and cache.entities[eid].ext == "food" and not cache.entities[eid].is_dead
         )
         if (
-            vent.energy >= 200
-            and local_foods < 18
-            and food_total < 560
+            vent.energy >= 190
+            and local_foods < 32
+            and food_total < 1480
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
-            pkt_e = 140
-            drop_crys = engine.rng.random() < 0.30 and len(cache.inert_ids) < 260
+            pkt_e = 155
+            drop_crys = engine.rng.random() < 0.30 and len(cache.inert_ids) < 520
             vent.energy -= pkt_e
             cache.mark_entity_dirty(vent.entity_id)
             if drop_crys:

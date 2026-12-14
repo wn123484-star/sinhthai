@@ -1,4 +1,4 @@
-// REST fetch & WebSocket v2 client + Vietnamese helpers [ALIFE-V2-T025]
+// REST fetch & WebSocket v5 client + Scientific Vietnamese helpers [ALIFE-V5-UI]
 (function (global) {
   "use strict";
 
@@ -12,8 +12,15 @@
   const ROLE_VI = {
     herbivore: "Ăn cỏ",
     predator: "Ăn thịt",
-    scavenger: "Dọn rác",
-    waste_eater: "Ăn rác đột biến",
+    scavenger: "Dọn xác",
+    waste_eater: "Lọc cơ chất",
+  };
+
+  const ROLE_COLOR = {
+    herbivore: "#10b981",
+    predator: "#f43f5e",
+    scavenger: "#f59e0b",
+    waste_eater: "#c084fc",
   };
 
   const BIOME_VI = {
@@ -24,6 +31,9 @@
     DAM: "Đầm Lầy",
     TUYET: "Băng Tuyết",
   };
+
+  let _traitsCatalogCache = null;
+  let _traitsByKey = {};
 
   async function reqJson(url, opts) {
     const res = await fetch(url, opts);
@@ -36,6 +46,25 @@
       throw new Error(msg);
     }
     return res.json();
+  }
+
+  async function loadTraitsCatalog() {
+    if (_traitsCatalogCache) return _traitsCatalogCache;
+    try {
+      const data = await reqJson("/api/traits-catalog");
+      _traitsCatalogCache = data;
+      _traitsByKey = {};
+      for (const t of (data.traits || [])) {
+        _traitsByKey[t.key] = t;
+      }
+      return data;
+    } catch (_) {
+      return { total: 0, families: [], traits: [] };
+    }
+  }
+
+  function getTraitInfo(key) {
+    return _traitsByKey[key] || { key, name_vi: key, desc_vi: "", family: "other", family_vi: "Khác", max_lvl: 3 };
   }
 
   function showToast(msg, isError) {
@@ -60,11 +89,15 @@
   global.GodEyeApi = {
     SEASON_VI,
     ROLE_VI,
+    ROLE_COLOR,
     BIOME_VI,
     reqJson,
     showToast,
     sendCommand,
-    getUniverse: (limit) => reqJson(`/api/universe?limit=${limit || 3500}`),
+    loadTraitsCatalog,
+    getTraitInfo,
+    getTraitsCatalogCached: () => _traitsCatalogCache,
+    getUniverse: (limit) => reqJson(`/api/universe?limit=${limit || 4500}`),
     getCreature: (id) => reqJson(`/api/creature/${encodeURIComponent(id)}`),
     getFolder: (id) => reqJson(`/api/folder/${encodeURIComponent(id)}`),
     getLineageTree: () => reqJson("/api/lineage/tree"),

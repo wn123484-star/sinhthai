@@ -174,18 +174,21 @@ class SpeciationTracker:
                 if rec.get("is_confirmed") and sh not in self._archived_fossils:
                     self._archive_fossil(engine, rec, tick, cause="Ice Age" if engine.guardian.ice_age_active else "Natural Extinction")
 
-        if tick > 0 and tick % 500 == 0 and len(engine.cache.species) > 800:
+        if tick > 0 and tick % 250 == 0 and len(engine.cache.species) > 450:
             self._prune_ram_species(engine.cache, tick)
         return confirmed_alive
 
     def _prune_ram_species(self, cache: Any, tick: int) -> None:
-        """Evict dead old micro-strains from in-RAM species cache to keep 24/7 memory flat. # [ALIFE-V4-247]"""
-        cutoff = max(0, int(tick) - 4000)
-        drop = [
-            sh for sh, rec in cache.species.items()
-            if int(rec.get("population", 0)) <= 0 and int(rec.get("last_seen_tick", 0)) < cutoff
+        """Strictly bound dead species in RAM (<350 dead entries) so 24/7 memory stays flat forever. # [ALIFE-V5-247]"""
+        dead_items = [
+            (int(rec.get("last_seen_tick", 0)), sh)
+            for sh, rec in cache.species.items()
+            if int(rec.get("population", 0)) <= 0
         ]
-        for sh in drop:
+        if len(dead_items) <= 250:
+            return
+        dead_items.sort(reverse=True)
+        for _, sh in dead_items[250:]:
             cache.species.pop(sh, None)
             self._min_gen_seen.pop(sh, None)
             self._max_gen_seen.pop(sh, None)

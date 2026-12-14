@@ -21,6 +21,7 @@ class FolderSense:
     pred_by_sp: dict[str, int] = field(default_factory=dict)
     flora_count: int = 0
     cell_count: int = 0
+    prey_by_sp: dict[str, tuple[int, str, str]] = field(default_factory=dict)  # sp -> (energy, eid, parent_m)
 
 
 def _get_sense_map(engine: SimulationEngine) -> dict[str, FolderSense]:
@@ -43,6 +44,9 @@ def _get_sense_map(engine: SimulationEngine) -> dict[str, FolderSense]:
             fs.cell_energy_total += e_val
             sh = ent.species_hash
             fs.cell_energy_by_sp[sh] = fs.cell_energy_by_sp.get(sh, 0) + e_val
+            prev_p = fs.prey_by_sp.get(sh)
+            if prev_p is None or e_val > prev_p[0]:
+                fs.prey_by_sp[sh] = (e_val, ent.entity_id, ent.parent_m)
             if ent.diet_role == "predator":
                 fs.pred_total += 1
                 fs.pred_by_sp[sh] = fs.pred_by_sp.get(sh, 0) + 1
@@ -83,8 +87,8 @@ def _plan_eat(
             allow_territorial = same_sp_preds >= 5 and other_cells <= 0
 
     dst_id = ""
+    fs = _get_sense_map(engine).get(ent.folder_id)
     if not is_pred:
-        fs = _get_sense_map(engine).get(ent.folder_id)
         if fs is not None:
             best_v = -1
             for d in digest:
@@ -97,6 +101,28 @@ def _plan_eat(
                 if exclude_targets is not None:
                     exclude_targets.add(dst_id)
                 return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id=dst_id, ap_step=step, src_max_ap=max_ap)
+        if fs is None or not any(d in fs.best_noncell for d in digest):
+            return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id="", ap_step=step, src_max_ap=max_ap)
+
+    # O(species_in_cave) fast prey targeting for predators using FolderSense # [ALIFE-V5-PERF]
+    if fs is not None and not allow_territorial:
+        best_v = -1
+        for sh, (pe, peid, p_parent) in fs.prey_by_sp.items():
+            if peid == ent.entity_id or (exclude_targets and peid in exclude_targets):
+                continue
+            if sh and sh == ent.species_hash:
+                continue
+            if p_parent == ent.entity_id or ent.parent_m == peid:
+                continue
+            if pe > best_v:
+                best_v = pe
+                dst_id = peid
+        if dst_id:
+            if exclude_targets is not None:
+                exclude_targets.add(dst_id)
+            return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id=dst_id, ap_step=step, src_max_ap=max_ap)
+        if len(digest) == 1:
+            return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id="", ap_step=step, src_max_ap=max_ap)
 
     best_score = -1
     for eid in folder_eids:
@@ -123,9 +149,21 @@ def _plan_eat(
     return ActionIntent(op="EAT", src_id=ent.entity_id, dst_id=dst_id, ap_step=step, src_max_ap=max_ap)
 
 
+def _effective_vision(engine: SimulationEngine, ent: EntityRecord) -> int:
+    """Echolocation grants +1 sensory depth in deep caves (L2..L5). # [ALIFE-V5-TRAITS]"""
+    dna = ent.get_dna()
+    vision = int(dna.get("vision", 0))
+    echo = int((dna.get("traits") or {}).get("echolocation", 0))
+    if echo >= 1:
+        cur = engine.cache.folders.get(ent.folder_id)
+        if cur is not None and cur.level >= 2:
+            vision = min(3, vision + 1)
+    return vision
+
+
 def _plan_follow_pheromone(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
     """Follow strongest visible _Pxx gradient; equal high neighbors form a natural loop trap. # [ALIFE-T021]"""
-    vision = int(ent.get_dna().get("vision", 0))
+    vision = _effective_vision(engine, ent)
     visible = engine.biomes.visible_folders(engine.cache, ent.folder_id, vision)
     cur = engine.cache.folders.get(ent.folder_id)
     cur_p = cur.pheromone if cur else 0
@@ -170,7 +208,7 @@ def _folder_predator_count(smap: dict[str, FolderSense], fid: str, ent: EntityRe
 def _plan_seek_food(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
     """Use evolved vision (0-3) to navigate toward richest visible digest resource cave (O(1) lookup). # [ALIFE-V4-IQ]"""
     dna = ent.get_dna()
-    vision = int(dna.get("vision", 0))
+    vision = _effective_vision(engine, ent)
     if vision <= 0:
         return ActionIntent(op="RANDOM_WALK", src_id=ent.entity_id, dst_id="", ap_step=step, src_max_ap=max_ap)
     digest = set(dna.get("digest", [".food"]))
@@ -198,7 +236,7 @@ def _plan_seek_food(engine: SimulationEngine, ent: EntityRecord, step: int, max_
 
 def _plan_hunt_prey(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
     """Use evolved vision to stalk densest non-kin prey cave while avoiding predator crowding. # [ALIFE-V4-IQ]"""
-    vision = int(ent.get_dna().get("vision", 0))
+    vision = _effective_vision(engine, ent)
     if vision <= 0:
         return ActionIntent(op="RANDOM_WALK", src_id=ent.entity_id, dst_id="", ap_step=step, src_max_ap=max_ap)
     smap = _get_sense_map(engine)
@@ -231,7 +269,7 @@ def _plan_hunt_prey(engine: SimulationEngine, ent: EntityRecord, step: int, max_
 
 def _plan_flee_predator(engine: SimulationEngine, ent: EntityRecord, step: int, max_ap: int) -> ActionIntent:
     """Evade predators using vision to escape to safest adjacent cave with flora refuge. # [ALIFE-V4-IQ]"""
-    vision = int(ent.get_dna().get("vision", 0))
+    vision = _effective_vision(engine, ent)
     if vision <= 0:
         return ActionIntent(op="RANDOM_WALK", src_id=ent.entity_id, dst_id="", ap_step=step, src_max_ap=max_ap)
     smap = _get_sense_map(engine)

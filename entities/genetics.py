@@ -18,6 +18,7 @@ from entities.creature import (
     normalize_digest,
     normalize_traits,
 )
+from entities.traits_catalog import pick_catalyst_trait
 
 
 def _pick_evolvable_ext(rng: random.Random, available_exts: tuple[str, ...] | None = None) -> str:
@@ -82,29 +83,21 @@ def _mutate_emergent_traits(
     diet_catalyst: str,
     folder_biome: str,
 ) -> dict[str, int]:
-    """Evolve or prune emergent traits catalyzed by food subtypes, substrates & biome. # [ALIFE-V3-GENETICS]"""
+    """Open-ended mutation across all 54 biological traits catalyzed by biome, diet & niche. # [ALIFE-V5-TRAITS]"""
     out = dict(traits)
-    if rng.random() >= (p * 1.15):
+    # Allow organic accumulation up to 14 distinct specialized traits per organism
+    prob = min(0.45, p * 2.4)
+    if rng.random() >= prob:
         return normalize_traits(out)
 
-    exts = {d.lstrip(".") for d in digest}
-    cat = (diet_catalyst or "").upper()
-    weighted: list[str] = list(TRAIT_LIMITS.keys())
-    if "cell" in exts or cat == "CELL":
-        weighted.extend(("ferocity", "ferocity", "antitoxin", "keen_sense"))
-    if cat in ("CRYS", "BONE", "MINR") or folder_biome in ("HANG", "SAMAC"):
-        weighted.extend(("armor", "armor", "chemosynthesis", "burrow", "burrow"))
-    if cat in ("SPOR", "TOXN", "TOX") or folder_biome == "TUYET":
-        weighted.extend(("antitoxin", "antitoxin", "cold_resist", "cold_resist"))
-    if cat in ("ALGA", "NECT", "MYCO") or folder_biome in ("BIEN", "RUNG", "DAM"):
-        weighted.extend(("keen_sense", "armor", "photosym", "photosym"))
-    if "dung" in exts or (exts & set(INERT_SEED_EXTENSIONS)):
-        weighted.extend(("chemosynthesis", "chemosynthesis", "antitoxin"))
-
-    chosen = rng.choice(weighted)
+    chosen = pick_catalyst_trait(digest, rng, diet_catalyst=diet_catalyst, folder_biome=folder_biome)
     cur = out.get(chosen, 0)
-    delta = 1 if (cur == 0 or rng.random() < 0.62) else -1
-    new_val = max(0, min(TRAIT_LIMITS[chosen], cur + delta))
+    if cur == 0 and len(out) >= 14:
+        # Replace a random low-level trait if genome is already packed with 14 traits
+        drop_k = rng.choice(list(out.keys()))
+        out.pop(drop_k, None)
+    delta = 1 if (cur == 0 or rng.random() < 0.68) else -1
+    new_val = max(0, min(TRAIT_LIMITS.get(chosen, 2), cur + delta))
     if new_val > 0:
         out[chosen] = new_val
     else:
@@ -143,7 +136,9 @@ def mutate_dna(
     if rng.random() < (p * (1.4 if cat in ("NECT", "BIOF", "MINR") else 1.0)):
         out["efficiency_pct"] = max(10, min(80, out["efficiency_pct"] + rng.choice((-5, 5))))
 
-    if rng.random() < (p * 1.45):
+    plasticity = 1.0 + 0.35 * int(traits.get("neural_plasticity", 0))
+    repair_damp = 0.72 if int(traits.get("mutagen_repair", 0)) >= 2 else 1.0
+    if rng.random() < (p * 1.45 * plasticity * repair_damp):
         brain = out["brain"]
         roll = rng.random()
         motifs = (
@@ -158,15 +153,14 @@ def mutate_dna(
             ("EAT", "REST"),
             ("IF_NO_FOOD", "HUNT_PREY"),
         )
-        if roll < 0.24 and len(brain) >= 2:
+        if roll < 0.22 and len(brain) >= 2:
             i, j = rng.sample(range(len(brain)), 2)
             brain[i], brain[j] = brain[j], brain[i]
-        elif roll < 0.60 and len(brain) <= 16:
-            # Transposition of functional sensory-action motif (natural neural complexity growth!)
+        elif roll < 0.60 and len(brain) <= 20:
             pair = rng.choice(motifs)
             pos = rng.randint(0, len(brain))
             brain[pos:pos] = list(pair)
-        elif roll < 0.80 and len(brain) < 18:
+        elif roll < 0.82 and len(brain) < 22:
             op = "DIG" if (cat in ("CRYS", "MINR") and rng.random() < 0.35) else rng.choice(VALID_BRAIN_OPS)
             brain.insert(rng.randint(0, len(brain)), op)
         elif len(brain) > 2:
@@ -225,15 +219,33 @@ def handle_reproduction(
         return True
 
     phys = engine.settings.physics
+    child_energy = (mother.energy * phys.reproduce_share_pct) // 100
+    if child_energy < phys.reproduce_survival_ticks * max(2, phys.base_bmr):
+        return True  # Fast O(1) reject before crossover/mutate
+
+    # Biological mitosis cooldown: at most 1 successful division per mother per tick (stops multi-split churn) # [ALIFE-V5-PERF]
+    if getattr(engine, "_repro_tick", -1) != engine.tick:
+        setattr(engine, "_repro_tick", engine.tick)
+        setattr(engine, "_repro_done", set())
+        inert_cache = tuple({
+            engine.cache.entities[eid].ext
+            for eid in list(engine.cache.inert_ids)[:64]
+            if eid in engine.cache.entities
+        }) or None
+        setattr(engine, "_inert_exts_tick", inert_cache)
+    repro_done: set[str] = getattr(engine, "_repro_done")
+    if mother.entity_id in repro_done:
+        return True
+
+    mother_dna = mother.get_dna()
+    if ".cell" in mother_dna.get("digest", []) and mother.energy < 160:
+        return True
+
     mate = find_compatible_mate(engine, mother)
-    raw_child_dna = crossover_dna(mother.get_dna(), mate.get_dna() if mate else None, engine.rng)
+    raw_child_dna = crossover_dna(mother_dna, mate.get_dna() if mate else None, engine.rng)
     mut_rate = getattr(engine, "live_mutation_rate_pct", None)
     eff_mut = int(mut_rate) if mut_rate is not None else phys.mutation_rate_pct
-    world_inert_exts = tuple({
-        engine.cache.entities[eid].ext
-        for eid in list(engine.cache.inert_ids)[:64]
-        if eid in engine.cache.entities
-    }) or None
+    world_inert_exts = getattr(engine, "_inert_exts_tick", None)
     child_dna, shed_ext = mutate_dna(
         raw_child_dna,
         engine.rng,
@@ -244,8 +256,7 @@ def handle_reproduction(
     )
 
     child_bmr = compute_dynamic_bmr(child_dna, phys.base_bmr)
-    child_energy = (mother.energy * phys.reproduce_share_pct) // 100
-    is_predator = ".cell" in child_dna.get("digest", []) or ".cell" in mother.get_dna().get("digest", [])
+    is_predator = ".cell" in child_dna.get("digest", []) or ".cell" in mother_dna.get("digest", [])
     if is_predator:
         if mother.energy < 160:
             return True
@@ -254,8 +265,8 @@ def handle_reproduction(
             if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
             and ".cell" in engine.cache.entities[eid].get_dna().get("digest", [])
         )
-        if preds_here >= 8:
-            return True  # Territorial density cap scales for large colonies while encouraging dispersal
+        if preds_here >= 14:
+            return True  # Territorial density cap scales smoothly for 500+ mega-colonies
     if child_energy < phys.reproduce_survival_ticks * child_bmr:
         return True  # Failed activation energy: AP was spent, no child created
 
@@ -264,6 +275,8 @@ def handle_reproduction(
         engine.warden.check_folder_entry(folder.rel_path, folder.file_count, engine.tick, is_pioneer_scavenger=pioneer)
     except CapacityDeniedError:
         return True
+
+    repro_done.add(mother.entity_id)
 
     engine._queue_seq += 1
     mother.energy -= child_energy
@@ -291,7 +304,7 @@ def handle_reproduction(
     engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))
 
-    if shed_ext and len(engine.cache.inert_ids) < 360 and len(engine.cache.entities) < 6000 and engine.rng.random() < 0.45:
+    if shed_ext and len(engine.cache.inert_ids) < 550 and len(engine.cache.entities) < 9000 and engine.rng.random() < 0.45:
         _try_shed_inert_waste(engine, folder, mother, shed_ext, io_ops)
     return True
 

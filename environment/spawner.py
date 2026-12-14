@@ -239,22 +239,22 @@ class Spawner:
         food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
         avg_e = (sum(c.energy for c in live_cells) // max(1, n_cells)) if n_cells else base_e
 
-        # Mega-Biosphere Dynamic Carrying Capacity: scales smoothly to 200-550+ cells, gated only by true Ice Age cap
-        soft_file_guard = int(self.settings.ice_age_trigger_files * 0.78)
-        target_food = max(180, min(580, n_herb * 2 + 120))
+        # v5.0 Mega-Biosphere Carrying Capacity: sustains 500-900+ concurrent living organisms naturally
+        soft_file_guard = int(self.settings.ice_age_trigger_files * 0.80)
+        target_food = max(460, min(1450, n_herb * 2 + 320))
         if food_now >= target_food or len(cache.entities) >= soft_file_guard:
             return 0, base_e
 
         hunger_boost = 0
         energy_bonus = 0
-        if n_herb < 25 or food_now < max(95, n_herb * 2) or (n_cells > 0 and avg_e < 115):
+        if n_herb < 40 or food_now < max(220, n_herb * 2) or (n_cells > 0 and avg_e < 120):
             hunger_boost = 1
             energy_bonus = 20
-        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(110, n_herb * 2):
+        elif climate.season in ("WINTER", "DROUGHT") and food_now < max(260, n_herb * 2):
             hunger_boost = 1
             energy_bonus = 15
-        cap_pkt = 3 if len(cache.entities) < int(soft_file_guard * 0.65) else 2
-        return min(cap_pkt, base_count + hunger_boost), min(175, base_e + energy_bonus)
+        cap_pkt = 4 if len(cache.entities) < int(soft_file_guard * 0.68) else 2
+        return min(cap_pkt, base_count + hunger_boost), min(185, base_e + energy_bonus)
 
     def _reachable_active_folders(self, cache: WorldMemoryCache) -> tuple[list[FolderRecord], list[FolderRecord]]:
         """Return (occupied_caves, reachable_frontier_caves) so resources never strand in dead zones. # [ALIFE-V3-SPAWN]"""
@@ -308,7 +308,7 @@ class Spawner:
                     if eid in cache.entities and ".food" in cache.entities[eid].get_dna().get("digest", [])
                 )
                 food_now = sum(1 for e in cache.entities.values() if e.ext == "food")
-                cave_quota = min(10, max(5, len(pool) // 3))
+                cave_quota = min(22, max(10, len(pool) // 2))
                 chosen = self.rng.sample(pool, min(cave_quota, len(pool)))
                 for folder in chosen:
                     sub = BIOME_FOOD_SUBTYPE.get(folder.biome, "HERB")
@@ -324,7 +324,7 @@ class Spawner:
             rich_inert_now = sum(1 for eid in cache.inert_ids if eid in cache.entities and cache.entities[eid].trapped_energy > 0)
             dung_now = sum(1 for e in cache.entities.values() if e.ext == "dung" and e.energy > 0)
             sub_pool = occupied if occupied else frontier
-            if rich_inert_now < 340:
+            if rich_inert_now < 520:
                 w_caves = [
                     f for f in sub_pool
                     if any(
@@ -333,12 +333,12 @@ class Spawner:
                         for eid in cache.folder_entities.get(f.folder_id, ())
                     )
                 ]
-                picks = self.rng.sample(w_caves, min(2, len(w_caves))) + self.rng.sample(sub_pool, min(2, len(sub_pool)))
+                picks = self.rng.sample(w_caves, min(3, len(w_caves))) + self.rng.sample(sub_pool, min(2, len(sub_pool)))
                 for sub_folder in picks:
                     if sub_folder.file_count < 420:
                         sub_ext = BIOME_SUBSTRATE_EXT.get(sub_folder.biome, "dfhd")
-                        self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=135, subtype="BIOME")
-            if dung_now < 200:
+                        self._spawn_single_matter(cache, sub_folder, sub_ext, 0, tick, is_init=False, trapped_energy=150, subtype="BIOME")
+            if dung_now < 380:
                 s_caves = [
                     f for f in sub_pool
                     if any(
@@ -347,10 +347,10 @@ class Spawner:
                         for eid in cache.folder_entities.get(f.folder_id, ())
                     )
                 ]
-                picks_d = self.rng.sample(s_caves, min(2, len(s_caves))) + self.rng.sample(sub_pool, min(1, len(sub_pool)))
+                picks_d = self.rng.sample(s_caves, min(3, len(s_caves))) + self.rng.sample(sub_pool, min(2, len(sub_pool)))
                 for sub_folder in picks_d:
                     if sub_folder.file_count < 420:
-                        self._spawn_single_matter(cache, sub_folder, "dung", 130, tick, is_init=False, subtype="CARR")
+                        self._spawn_single_matter(cache, sub_folder, "dung", 145, tick, is_init=False, subtype="CARR")
 
         if tick >= 80 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
             if total_files + food_added < self.settings.max_files:

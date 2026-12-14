@@ -168,7 +168,7 @@
         </div>
         <div>
           <div class="muted" style="margin-bottom:4px">Tải thực thể: <b>${files}</b> / Kỷ Băng Hà <b>${ice}</b> / Trần cứng <b>${maxF}</b> (${fPct.toFixed(1)}%)</div>
-          <div class="prog-track"><div class="prog-fill ${files >= 17000 ? "danger" : ""}" style="width:${fPct}%"></div></div>
+          <div class="prog-track"><div class="prog-fill ${files >= Math.floor(ice * 0.9) ? "danger" : ""}" style="width:${fPct}%"></div></div>
         </div>
       `;
     }

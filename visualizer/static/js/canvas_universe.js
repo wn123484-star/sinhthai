@@ -295,16 +295,16 @@
       };
       for (const f of l1) placeChildren(f.folder_id, 2);
 
-      // Iterative repulsion pass so NO two caves ever overlap!
+      // Iterative repulsion pass so NO two caves ever overlap (even at 96 caves)! # [ALIFE-V5-UI]
       const nodes = Array.from(next.values());
-      for (let pass = 0; pass < 10; pass++) {
+      for (let pass = 0; pass < 18; pass++) {
         for (let i = 0; i < nodes.length; i++) {
           for (let j = i + 1; j < nodes.length; j++) {
             const a = nodes[i], b = nodes[j];
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const d = Math.hypot(dx, dy) || 0.01;
-            const minGap = a.r + b.r + 36;
+            const minGap = a.r + b.r + 42;
             if (d < minGap) {
               const push = (minGap - d) * 0.52;
               const ux = dx / d, uy = dy / d;

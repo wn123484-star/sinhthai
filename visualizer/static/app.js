@@ -21,11 +21,18 @@
     const eEl = document.getElementById("kpi-energy");
     const eBadge = document.getElementById("kpi-energy-badge");
 
-    if (tickEl) tickEl.textContent = String(m.tick ?? 0);
+    const hudCells = document.getElementById("hud-cells");
+    if (tickEl) tickEl.textContent = Number(m.tick ?? 0).toLocaleString("vi-VN");
     if (seasonEl) seasonEl.textContent = global.GodEyeApi.SEASON_VI[m.season] || m.season || "🌱 Mùa Xuân";
-    if (cellsEl) cellsEl.textContent = String(m.cells ?? 0);
-    if (rolesEl) rolesEl.textContent = `${m.herbivores ?? 0} • ${m.predators ?? 0} • ${m.scavengers ?? 0}`;
-    if (filesEl) filesEl.textContent = `${Number(m.total_files ?? 0).toLocaleString("vi-VN")} / 20.000`;
+    const liveCells = Number(m.cells ?? 0);
+    const liveSp = Number(m.species_count ?? 0);
+    if (cellsEl) cellsEl.textContent = liveCells.toLocaleString("vi-VN");
+    if (rolesEl) {
+      rolesEl.textContent = `${m.herbivores ?? 0} cỏ • ${m.predators ?? 0} thịt • ${m.scavengers ?? 0} xác • ${m.waste_eaters ?? 0} lọc`;
+    }
+    if (hudCells) hudCells.textContent = `Sinh vật: ${liveCells.toLocaleString("vi-VN")} • Loài: ${liveSp}`;
+    const maxCap = Number(m.max_files ?? 20000);
+    if (filesEl) filesEl.textContent = `${Number(m.total_files ?? 0).toLocaleString("vi-VN")} / ${maxCap.toLocaleString("vi-VN")}`;
     if (eEl) eEl.textContent = `${Number(m.total_energy ?? 0).toLocaleString("vi-VN")} (ΔE=0)`;
     if (eBadge) eBadge.classList.toggle("energy-err", false);
 
@@ -197,8 +204,9 @@
     setupNavigation();
     setupTopControls();
 
-    // Initial REST hydrate
-    global.GodEyeApi.getUniverse(3500)
+    // Preload 54-trait Vietnamese scientific catalog & initial REST hydrate (4500 entities)
+    global.GodEyeApi.loadTraitsCatalog();
+    global.GodEyeApi.getUniverse(4500)
       .then((frame) => {
         canvasCtrl.setData(frame);
         updateHeaderTelemetry(frame);

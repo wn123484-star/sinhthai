@@ -277,7 +277,7 @@ class BiomeManager:
         for rec in ordered:
             if rec.level < 3 or rec.folder_id in self.protected_folder_ids or rec.folder_id in active_subtree:
                 continue
-            if current_tick - rec.created_tick < 220 or not rec.parent_id or rec.parent_id not in cache.folders:
+            if current_tick - rec.created_tick < 450 or not rec.parent_id or rec.parent_id not in cache.folders:
                 continue
             parent = cache.folders[rec.parent_id]
             for ent in list(cache.folder_entity_list(rec.folder_id)):

@@ -12,17 +12,17 @@ from entities.creature import classify_guild, create_cell_record
 
 
 FLORA_SEASON_GAIN = {
-    "SPRING": 18,
-    "SUMMER": 16,
-    "WINTER": 11,
-    "DROUGHT": 11,
+    "SPRING": 24,
+    "SUMMER": 21,
+    "WINTER": 15,
+    "DROUGHT": 15,
 }
-FLORA_MAX_ENERGY = 420
-FLORA_FRUIT_THRESHOLD = 190
-FLORA_FRUIT_ENERGY = 140
-MAX_FLORA_PER_CAVE = 2
-MAX_WORLD_FLORA = 44
-MAX_WORLD_SEEDS = 36
+FLORA_MAX_ENERGY = 460
+FLORA_FRUIT_THRESHOLD = 185
+FLORA_FRUIT_ENERGY = 155
+MAX_FLORA_PER_CAVE = 3
+MAX_WORLD_FLORA = 96
+MAX_WORLD_SEEDS = 72
 
 
 def seed_initial_flora(engine: Any, tick: int = 0) -> int:
@@ -133,16 +133,16 @@ def _step_flora_growth_and_fruiting(engine: Any, floras: list[EntityRecord], sea
                 cache.mark_entity_dirty(flor.entity_id)
 
         # Bud ripe .food_<SUBTYPE> or shed organic biome leaf-litter substrate (22%) for purifiers (delta == 0!)
-        fruit_threshold = 175 if food_total < 140 else FLORA_FRUIT_THRESHOLD
+        fruit_threshold = 170 if food_total < 320 else FLORA_FRUIT_THRESHOLD
         if (
             flor.energy >= fruit_threshold
-            and local_foods < 18
-            and food_total < 560
+            and local_foods < 32
+            and food_total < 1480
             and folder.file_count < engine.settings.folder_capacity - 15
             and len(cache.entities) < engine.settings.max_files - 10
         ):
             from core.validator import BIOME_SUBSTRATE_EXT
-            drop_litter = engine.rng.random() < 0.22 and len(cache.inert_ids) < 260
+            drop_litter = engine.rng.random() < 0.22 and len(cache.inert_ids) < 520
             pkt_e = FLORA_FRUIT_ENERGY
             flor.energy -= pkt_e
             flor.updated_tick = engine.tick
@@ -186,7 +186,7 @@ def _colonize_new_flora(engine: Any, floras: list[EntityRecord]) -> int:
     for folder in list(engine.cache.folders.values()):
         if len(floras) + added >= MAX_WORLD_FLORA:
             break
-        target_p = MAX_FLORA_PER_CAVE if folder.level <= 2 else 1
+        target_p = MAX_FLORA_PER_CAVE if folder.level <= 2 else 2
         if flora_per_folder.get(folder.folder_id, 0) >= target_p or folder.file_count >= engine.settings.folder_capacity - 20:
             continue
         has_live = any(eid in engine.cache.live_cell_ids for eid in engine.cache.folder_entities.get(folder.folder_id, ()))
@@ -232,9 +232,11 @@ def _step_seed_bank(
             cell = cache.entities.get(eid)
             if cell is None or cell.is_dead:
                 continue
-            g = classify_guild(cell.get_dna())
-            min_e = 210 if g == "herbivore" else 145
-            if cell.energy < min_e or guild_seeds.get(g, 0) >= 12:
+            dna = cell.get_dna()
+            g = classify_guild(dna)
+            weaver = int((dna.get("traits") or {}).get("seed_weaver", 0))
+            min_e = max(95, (200 if g == "herbivore" else 140) - 35 * min(2, weaver))
+            if cell.energy < min_e or guild_seeds.get(g, 0) >= 18:
                 continue
             folder = cache.folders.get(cell.folder_id)
             if folder is None or folder.file_count >= engine.settings.folder_capacity - 20:

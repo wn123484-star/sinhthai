@@ -43,6 +43,7 @@
 
   async function inspectEntity(entityId, canvasCtrl) {
     try {
+      await global.GodEyeApi.loadTraitsCatalog();
       const data = await global.GodEyeApi.getCreature(entityId);
       const e = data.entity || {};
       if (e.ext !== "cell") {
@@ -79,7 +80,12 @@
       const digestChips = (dna.digest || []).map((d) => `<span class="op-chip">${escHtml(d)}</span>`).join("");
       const traitEntries = Object.entries(dna.traits || {}).filter(([, v]) => Number(v) > 0);
       const traitChips = traitEntries.length
-        ? traitEntries.map(([k, v]) => `<span class="op-chip">${escHtml(TRAIT_NAMES_VI[k] || k)} Lv.${v}</span>`).join("")
+        ? traitEntries.map(([k, v]) => {
+            const info = global.GodEyeApi.getTraitInfo(k);
+            const label = info.name_vi || TRAIT_NAMES_VI[k] || k;
+            const tip = info.desc_vi ? ` title="${escHtml(info.desc_vi)}"` : "";
+            return `<span class="trait-chip-active"${tip}>${escHtml(label)} Lv.${v}</span>`;
+          }).join("")
         : `<span class="muted">Chưa đột biến thuộc tính mới</span>`;
       const toxText = dna.toxic_hash ? `☣️ Có độc (${escHtml(dna.toxic_hash)})` : "Không độc tố";
 
@@ -179,6 +185,7 @@
             <div class="kv-item"><span>Đào bởi loài</span><strong>${escHtml(f.dug_by_species || "GENESIS")}</strong></div>
             <div class="kv-item"><span>Khởi tạo tại Tick</span><strong>${f.created_tick || 0}</strong></div>
             <div class="kv-item"><span>Sinh vật / Thức ăn</span><strong>${bd.cell || 0} .cell • ${bd.food || 0} .food</strong></div>
+            <div class="kv-item"><span>Sinh quyển (.flor/.myco/.vent/.seed)</span><strong>${bd.flor || 0} • ${bd.myco || 0} • ${bd.vent || 0} • ${bd.seed || 0}</strong></div>
             <div class="kv-item"><span>Phân rã / Virus / Rác</span><strong>${bd.dung || 0} • ${bd.virx || 0} • ${bd.inert || 0}</strong></div>
           </div>
           <div class="kv-item"><span>Tổng năng lượng trong hang</span><strong>${data.total_energy || 0}</strong></div>

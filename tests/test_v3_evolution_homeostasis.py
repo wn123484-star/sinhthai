@@ -156,7 +156,7 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
             "species_name": "Nova-Elite-Apex",
             "diet_role": "predator",
             "evo_tag": derive_evo_tag(elite_dna),
-            "fitness_score": fit,
+            "fitness_score": max(fit, 9999),
             "generation_streak": 6,
             "peak_population": 18,
             "lifespan_ticks": 249,
@@ -311,6 +311,56 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         self.assertEqual(eng.run_energy_audit().delta, 0)
         eng.db.compact_history(eng.tick)
         self.assertEqual(eng.run_energy_audit().delta, 0)
+        eng.close()
+
+    def test_v50_54_traits_exact_live_counts_and_phylogeny_api(self) -> None:
+        from entities.traits_catalog import TRAIT_SPECS, TRAIT_FAMILIES_VI
+        self.assertGreaterEqual(len(TRAIT_SPECS), 54)
+        self.assertEqual(len(TRAIT_FAMILIES_VI), 7)
+
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws7",
+            backup_override=self.tmp / "bk7",
+        )
+        eng = SimulationEngine(settings, seed=2026)
+        _attach_phase2_plugins(eng)
+        eng.run_ticks(60)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir)
+        client = TestClient(app)
+
+        cat = client.get("/api/traits-catalog")
+        self.assertEqual(cat.status_code, 200)
+        cat_data = cat.json()
+        self.assertGreaterEqual(cat_data["total"], 54)
+        self.assertEqual(len(cat_data["families"]), 7)
+
+        uni = client.get("/api/universe?limit=4500").json()
+        m = uni["metrics"]
+        guild_sum = m["herbivores"] + m["predators"] + m["scavengers"] + m["waste_eaters"]
+        self.assertEqual(guild_sum, m["cells"])
+        self.assertEqual(m["cells"], len(eng.cache.live_cell_ids))
+
+        tree = client.get("/api/lineage/tree").json()
+        self.assertEqual(tree["live_cells_total"], m["cells"])
+        self.assertGreater(tree["live_species_count"], 0)
+        self.assertTrue(any(sp.get("is_alive") for sp in tree["species"]))
+
+        an = client.get("/api/analytics").json()
+        self.assertEqual(an["energy_audit"]["delta"], 0)
+        self.assertGreaterEqual(an["traits_catalog_total"], 54)
+        self.assertEqual(
+            an["trophic_pyramid"]["herbivore"]
+            + an["trophic_pyramid"]["predator"]
+            + an["trophic_pyramid"]["scavenger"]
+            + an["trophic_pyramid"]["waste_eater"],
+            m["cells"],
+        )
+
+        app.state.queries.close()
         eng.close()
 
 

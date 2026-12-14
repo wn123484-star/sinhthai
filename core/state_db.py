@@ -433,30 +433,33 @@ class StateDB:
         return len(stale_fids), len(stale_eids)
 
     def compact_history(self, current_tick: int) -> None:
-        """Enforce 24/7 rolling retention on history tables + WAL checkpoint so RAM/disk never bloat. # [ALIFE-V4-247]"""
+        """Enforce 24/7 rolling retention + SQLite memory shrink + WAL checkpoint (flat RAM forever). # [ALIFE-V5-247]"""
+        import gc
         cur = self.conn.cursor()
         try:
             cur.execute("BEGIN IMMEDIATE;")
-            cur.execute("DELETE FROM metrics_history WHERE tick < ?", (max(0, int(current_tick) - 12000),))
+            cur.execute("DELETE FROM metrics_history WHERE tick < ?", (max(0, int(current_tick) - 8000),))
             cur.execute(
                 "DELETE FROM event_timeline WHERE event_id NOT IN "
-                "(SELECT event_id FROM event_timeline ORDER BY event_id DESC LIMIT 2000)"
+                "(SELECT event_id FROM event_timeline ORDER BY event_id DESC LIMIT 1500)"
             )
             cur.execute(
                 "DELETE FROM fossils WHERE fossil_id NOT IN "
-                "(SELECT fossil_id FROM fossils ORDER BY fitness_score DESC, extinct_tick DESC LIMIT 900)"
+                "(SELECT fossil_id FROM fossils ORDER BY fitness_score DESC, extinct_tick DESC LIMIT 600)"
             )
             cur.execute(
                 "DELETE FROM elite_hall WHERE species_hash NOT IN "
-                "(SELECT species_hash FROM elite_hall ORDER BY fitness_score DESC LIMIT 350)"
+                "(SELECT species_hash FROM elite_hall ORDER BY fitness_score DESC LIMIT 300)"
             )
             cur.execute(
                 "DELETE FROM species_registry WHERE population = 0 AND last_seen_tick < ? "
                 "AND species_hash NOT IN (SELECT species_hash FROM elite_hall)",
-                (max(0, int(current_tick) - 8000),),
+                (max(0, int(current_tick) - 4000),),
             )
             self.conn.commit()
-            self.conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            self.conn.execute("PRAGMA shrink_memory;")
+            gc.collect()
         except Exception:
             self.conn.rollback()
 
@@ -465,6 +468,7 @@ class StateDB:
         self.conn.execute("PRAGMA synchronous=NORMAL;")
         self.conn.execute("PRAGMA busy_timeout=5000;")
         self.conn.execute("PRAGMA temp_store=MEMORY;")
+        self.conn.execute("PRAGMA cache_size=-8000;")
 
     def open_readonly_connection(self) -> sqlite3.Connection:
         """Open strict Read-Only (?mode=ro) connection for GodEye and tests. # [ALIFE-T005]"""

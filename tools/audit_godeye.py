@@ -103,7 +103,7 @@ def _verify_v1_v2_rest_and_genebank(client: TestClient, eng: SimulationEngine, e
     endpoints_ok = True
     v1_v2_paths = (
         "/", "/api/health", "/api/state", "/api/universe", "/api/metrics", "/api/lineage", "/api/fossils",
-        "/api/analytics", "/api/telemetry", "/api/lineage/tree", "/api/gene-bank", "/api/snapshots", "/api/events",
+        "/api/analytics", "/api/telemetry", "/api/lineage/tree", "/api/traits-catalog", "/api/gene-bank", "/api/snapshots", "/api/events",
     )
     for path in v1_v2_paths:
         r = client.get(path)

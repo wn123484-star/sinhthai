@@ -206,14 +206,23 @@ class SimulationEngine:
         virus_mult = self.settings.physics.virus_bmr_multiplier
         entities = self.cache.entities
 
-        symbiotic_fids = {
-            e.folder_id for e in entities.values()
-            if not e.is_dead and e.ext in ("flor", "myco")
-        }
-        warm_fids = {
-            e.folder_id for e in entities.values()
-            if not e.is_dead and e.ext == "vent"
-        }
+        from entities.traits_catalog import compute_effective_bmr_adjustment
+        flora_fids: set[str] = set()
+        myco_fids: set[str] = set()
+        warm_fids: set[str] = set()
+        kin_counts: dict[tuple[str, str], int] = {}
+        for e in entities.values():
+            if e.is_dead:
+                continue
+            if e.ext == "flor":
+                flora_fids.add(e.folder_id)
+            elif e.ext == "myco":
+                myco_fids.add(e.folder_id)
+            elif e.ext == "vent":
+                warm_fids.add(e.folder_id)
+            elif e.ext == "cell":
+                k = (e.folder_id, e.species_hash)
+                kin_counts[k] = kin_counts.get(k, 0) + 1
 
         for eid in list(self.cache.live_cell_ids):
             ent = entities.get(eid)
@@ -223,15 +232,20 @@ class SimulationEngine:
             v_mult = virus_mult if infected else 1
             dna = ent.get_dna()
             traits = dna.get("traits") or {}
-            clim_mult = climate.bmr_multiplier
-            if clim_mult > 1 and climate.season == "WINTER" and (int(traits.get("cold_resist", 0)) >= 1 or ent.folder_id in warm_fids):
-                clim_mult = 1
-            raw_bmr = ent.bmr
-            if int(traits.get("photosym", 0)) >= 1 and ent.folder_id in symbiotic_fids:
-                raw_bmr = max(1, raw_bmr - 1)
             f_cur = self.cache.folders.get(ent.folder_id)
-            if int(traits.get("burrow", 0)) >= 1 and f_cur is not None and f_cur.level >= 3:
-                raw_bmr = max(1, raw_bmr - 1)
+            raw_bmr, cold_shield = compute_effective_bmr_adjustment(
+                ent.bmr,
+                traits=traits,
+                energy=ent.energy,
+                season=climate.season,
+                biome=f_cur.biome if f_cur is not None else "RUNG",
+                level=f_cur.level if f_cur is not None else 1,
+                in_flora=ent.folder_id in flora_fids,
+                in_myco=ent.folder_id in myco_fids,
+                in_vent=ent.folder_id in warm_fids,
+                kin_here=kin_counts.get((ent.folder_id, ent.species_hash), 1),
+            )
+            clim_mult = 1 if (climate.bmr_multiplier > 1 and cold_shield) else climate.bmr_multiplier
             eff_bmr = max(1, raw_bmr * clim_mult * v_mult * ice_mult)
             paid = min(ent.energy, eff_bmr)
             ent.energy -= paid
@@ -361,8 +375,9 @@ class SimulationEngine:
             return
         if dst.species_hash != src.species_hash or dst.energy >= src.energy - 25:
             return
+        altruism = int((src.get_dna().get("traits") or {}).get("kin_altruism", 0))
         cap_room = max(0, self.settings.physics.max_cell_energy - dst.energy)
-        gift = min(45, src.energy // 4, cap_room)
+        gift = min(45 + altruism * 18, src.energy // 4, cap_room)
         if gift <= 0:
             return
         src.energy -= gift
@@ -399,8 +414,9 @@ class SimulationEngine:
                 self.cache.mark_entity_dirty(plant.entity_id)
                 self.cache.push_fx({"type": "TEND_FLORA", "tick": self.tick, "folder_id": src.folder_id, "src_id": src.entity_id})
                 return
-        if src.energy >= 95:
-            gift = min(18, room)
+        gardener = int((src.get_dna().get("traits") or {}).get("flora_gardener", 0))
+        if src.energy >= 90:
+            gift = min(18 + gardener * 8, room)
             src.energy -= gift
             plant.energy += gift
             src.disk_dirty = True
@@ -448,21 +464,22 @@ class SimulationEngine:
         dna = predator.get_dna()
         traits = dna.get("traits") or {}
         digest_list = list(dna.get("digest", [".food"]))
+        from entities.traits_catalog import compute_max_energy_cap
         eff_pct = int(dna.get("efficiency_pct", 55))
+        flex = int(traits.get("enzyme_flex", 0))
         if ".cell" in digest_list and len(digest_list) > 1:
-            # Enzymatic antagonism: mixing carnivore gut pH with plant/detritus digestion dilutes assimilation
-            eff_pct = max(15, eff_pct // 3)
+            # Open-ended freedom: enzyme_flex unlocks true omnivore lineages while preserving specialist edge
+            eff_pct = min(85, eff_pct - 10 + flex * 10) if flex >= 2 else max(20, (eff_pct * (42 + flex * 18)) // 100)
         elif ".food" in digest_list and len(digest_list) > 1:
-            # Niche partitioning trade-off: generalist omnivores pay enzymatic dilution vs pure specialists
-            eff_pct = max(25, (eff_pct * 52) // 100)
+            eff_pct = min(88, (eff_pct * (62 + flex * 12)) // 100)
         elif prey.ext == "cell":
-            eff_pct = min(96, eff_pct + 12 + int(traits.get("ferocity", 0)) * 6)
+            eff_pct = min(98, eff_pct + 12 + int(traits.get("ferocity", 0)) * 5 + int(traits.get("bloodlust", 0)) * 4 + int(traits.get("jaw_crush", 0)) * 3)
         elif prey.ext == "food":
-            eff_pct = min(92, eff_pct + 10)
+            eff_pct = min(95, eff_pct + 12)
         elif prey.ext == "dung" or prey.is_inert:
-            eff_pct = min(92, eff_pct + int(traits.get("chemosynthesis", 0)) * 6)
+            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 6 + int(traits.get("mineral_digest", 0)) * 5)
 
-        max_e = phys.max_cell_energy
+        max_e = compute_max_energy_cap(phys.max_cell_energy, traits)
         source_e = prey.trapped_energy if prey.is_inert else prey.energy
 
         if prey.ext == "cell":
@@ -757,7 +774,7 @@ class SimulationEngine:
 
     def _resolve_dig(self, src: EntityRecord) -> None:
         cur = self.cache.folders.get(src.folder_id)
-        if cur is None or len(self.cache.folders) >= 64:
+        if cur is None or len(self.cache.folders) >= 96:
             return
         if cur.level >= self.settings.max_depth:
             self.cache.push_fx({
@@ -768,7 +785,8 @@ class SimulationEngine:
                 "level": cur.level,
             })
             return
-        if len(self.biomes.get_children(self.cache, cur.folder_id)) >= 3:
+        max_children = 4 if int((src.get_dna().get("traits") or {}).get("tunnel_engineer", 0)) >= 1 else 3
+        if len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
             return
         try:
             new_f = self.biomes.create_folder(
@@ -804,12 +822,16 @@ class SimulationEngine:
         folder = self.cache.folders.get(src.folder_id)
         if folder is None:
             return
-        tax = min(src.energy, self.settings.physics.pheromone_energy_tax)
+        pher_amp = int((src.get_dna().get("traits") or {}).get("pheromone_amp", 0))
+        base_tax = self.settings.physics.pheromone_energy_tax
+        if pher_amp >= 1:
+            base_tax = max(3, (base_tax * 60) // 100)
+        tax = min(src.energy, base_tax)
         src.energy -= tax
         src.disk_dirty = True
         self.ledger.record_pher_tax(tax)
         self.cache.mark_entity_dirty(src.entity_id)
-        self.biomes.add_pheromone(self.cache, folder.folder_id, 5)
+        self.biomes.add_pheromone(self.cache, folder.folder_id, 5 + 3 * min(2, pher_amp))
         if len(self.cache.entities) < self.settings.max_files:
             try:
                 self.warden.check_folder_entry(folder.rel_path, folder.file_count, self.tick)

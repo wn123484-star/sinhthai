@@ -79,8 +79,10 @@
   class TabAnalytics {
     async refresh() {
       try {
+        await global.GodEyeApi.loadTraitsCatalog();
         const data = await global.GodEyeApi.getAnalytics();
         this._renderSummary(data);
+        this._renderTraitsAtlas(data);
         this._renderCharts(data);
       } catch (err) {
         global.GodEyeApi.showToast(`Lỗi tải phân tích sinh thái: ${err.message}`, true);
@@ -151,9 +153,53 @@
       if (traitBox) {
         const tr = Object.entries(d.emergent_traits || {});
         traitBox.innerHTML = tr.length
-          ? tr.map(([k, v]) => `<span class="op-chip">${k}: ${v} cá thể</span>`).join("")
+          ? tr.slice(0, 18).map(([k, v]) => {
+              const info = global.GodEyeApi.getTraitInfo(k);
+              return `<span class="trait-chip-active" title="${info.desc_vi || ""}">${info.name_vi || k}: <b>${v}</b></span>`;
+            }).join("")
           : `<span class="muted">Đang chờ đột biến thuộc tính mới...</span>`;
       }
+    }
+
+    _renderTraitsAtlas(d) {
+      const grid = document.getElementById("traits-atlas-grid");
+      const badge = document.getElementById("traits-atlas-badge");
+      if (!grid) return;
+      const catalog = d.trait_catalog || global.GodEyeApi.getTraitsCatalogCached() || { total: 54, families: [], traits: [] };
+      const counts = d.emergent_traits || {};
+      const total = Number(d.traits_catalog_total || catalog.total || 54);
+      const emerged = Object.keys(counts).length;
+      if (badge) badge.textContent = `${emerged} / ${total} thuộc tính đang biểu hiện`;
+
+      const byFam = new Map();
+      for (const fam of (catalog.families || [])) {
+        byFam.set(fam.key, { label: fam.label_vi, items: [] });
+      }
+      for (const t of (catalog.traits || [])) {
+        if (!byFam.has(t.family)) byFam.set(t.family, { label: t.family_vi || t.family, items: [] });
+        byFam.get(t.family).items.push(t);
+      }
+
+      grid.innerHTML = Array.from(byFam.values()).map((grp) => {
+        const activeInFam = grp.items.filter((t) => Number(counts[t.key] || 0) > 0).length;
+        const chips = grp.items.map((t) => {
+          const cnt = Number(counts[t.key] || 0);
+          const title = `${t.name_vi} (${t.key}, tối đa Lv.${t.max_lvl}): ${t.desc_vi}`;
+          if (cnt > 0) {
+            return `<span class="trait-chip-active" title="${title.replace(/"/g, "&quot;")}">${t.name_vi} <b>(${cnt})</b></span>`;
+          }
+          return `<span class="trait-chip-dormant" title="${title.replace(/"/g, "&quot;")}">${t.name_vi}</span>`;
+        }).join("");
+        return `
+          <div class="trait-family-box">
+            <div class="trait-family-head">
+              <span>${grp.label}</span>
+              <span class="muted">${activeInFam}/${grp.items.length}</span>
+            </div>
+            <div class="chip-row">${chips}</div>
+          </div>
+        `;
+      }).join("");
     }
 
     _renderCharts(d) {
@@ -163,7 +209,8 @@
         [
           { label: "Ăn cỏ", color: "#34d399", get: (r) => r.herbivores },
           { label: "Ăn thịt", color: "#f43f5e", get: (r) => r.predators },
-          { label: "Dọn rác", color: "#f59e0b", get: (r) => r.scavengers },
+          { label: "Dọn xác", color: "#f59e0b", get: (r) => r.scavengers },
+          { label: "Lọc cơ chất", color: "#c084fc", get: (r) => r.waste_eaters },
           { label: "Thức ăn", color: "#38bdf8", get: (r) => r.food_count },
         ],
         hist

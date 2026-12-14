@@ -62,13 +62,13 @@ class AutoTuner:
                     engine.live_tick_rate_ms = new_rate
                     notes.append(f"Tăng tốc tick {cur_rate}→{new_rate}ms (CPU rảnh {cpu_pct:.0f}%)")
 
-        # 2. Food-Flow Auto-Balance (scales smoothly to 250-900+ cells without triggering Ice Age)
+        # 2. Food-Flow Auto-Balance (supports 500-900+ concurrent living organisms safely below Ice Age)
         cur_food_rate = engine.spawner.food_spawn_override
         eff_food_rate = self.base_food_spawn if cur_food_rate is None else int(cur_food_rate)
-        low_band = max(120, snap.herbivores * 2 + 40)
-        high_band = max(520, snap.herbivores * 5 + 180)
+        low_band = max(260, snap.herbivores + 160)
+        high_band = max(1100, snap.herbivores * 3 + 450)
         if food_now < low_band and total_files < int(engine.settings.ice_age_trigger_files * 0.72):
-            next_fr = min(9, eff_food_rate + 1)
+            next_fr = min(12, eff_food_rate + 1)
             if next_fr != eff_food_rate:
                 engine.spawner.food_spawn_override = next_fr
                 notes.append(f"Tăng rơi thức ăn {eff_food_rate}→{next_fr}/hang (.food={food_now})")

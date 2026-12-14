@@ -9,6 +9,7 @@ from typing import Any
 from core.config import PhysicsConfig
 from core.state_db import EntityRecord, FolderRecord, WorldMemoryCache, generate_cell_filename
 from core.validator import fast_dumps, sign_payload, validate_extension
+from entities.traits_catalog import TRAIT_LIMITS_54
 
 
 VALID_BRAIN_OPS = (
@@ -56,28 +57,20 @@ FUNCTIONAL_MOTIFS = frozenset({
 })
 
 VISION_BMR_COST = {0: 0, 1: 0, 2: 0, 3: 1}
-TRAIT_LIMITS: dict[str, int] = {
-    "armor": 3,
-    "ferocity": 3,
-    "antitoxin": 3,
-    "chemosynthesis": 3,
-    "cold_resist": 2,
-    "keen_sense": 2,
-    "photosym": 2,
-    "burrow": 2,
-}
+TRAIT_LIMITS: dict[str, int] = dict(TRAIT_LIMITS_54)
 
 
 def normalize_traits(raw_traits: Any) -> dict[str, int]:
-    """Sanitize emergent integer traits, omitting zero-valued keys for backward compatibility. # [ALIFE-V3-TRAITS]"""
-    if not isinstance(raw_traits, dict):
+    """Sanitize emergent integer traits in O(k) without scanning all 54 catalog keys. # [ALIFE-V5-PERF]"""
+    if not isinstance(raw_traits, dict) or not raw_traits:
         return {}
     out: dict[str, int] = {}
-    for key, max_lvl in TRAIT_LIMITS.items():
-        if key in raw_traits:
-            lvl = max(0, min(max_lvl, int(raw_traits[key] or 0)))
+    for key, val in raw_traits.items():
+        max_lvl = TRAIT_LIMITS.get(key)
+        if max_lvl is not None and val:
+            lvl = int(val)
             if lvl > 0:
-                out[key] = lvl
+                out[key] = max_lvl if lvl > max_lvl else lvl
     return out
 
 
@@ -102,7 +95,9 @@ def compute_cognitive_iq(dna: dict[str, Any]) -> int:
         if (brain[i], brain[i + 1]) in FUNCTIONAL_MOTIFS:
             motif_hits += 1
     coop_bonus = (6 if "SHARE_KIN" in smart else 0) + (6 if "TEND_FLORA" in smart else 0)
-    iq = vision * 8 + min(24, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(10, coop_bonus)
+    traits = normalize_traits(dna.get("traits"))
+    neural_bonus = int(traits.get("memory_trace", 0)) * 4 + int(traits.get("neural_plasticity", 0)) * 3 + int(traits.get("echolocation", 0)) * 3
+    iq = vision * 8 + min(24, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(12, coop_bonus + neural_bonus)
     return max(0, min(100, int(iq)))
 
 
@@ -162,26 +157,26 @@ def compute_species_hash(dna: dict[str, Any]) -> str:
 
 
 def compute_dynamic_bmr(dna: dict[str, Any], base_bmr: int = 2) -> int:
-    """Pure-integer BMR scaled by logical DNA JSON complexity (vision, brain, traits). # [ALIFE-T009]"""
+    """Pure-integer O(1) BMR scaled by DNA complexity (vision, brain, traits) with zero JSON dumps. # [ALIFE-V5-PERF]"""
     vision = max(0, min(3, int(dna.get("vision", 0))))
     max_ap = max(1, min(5, int(dna.get("max_ap", 1))))
     eff_pct = max(10, min(80, int(dna.get("efficiency_pct", 50))))
-    brain = list(dna.get("brain", []))
-    digest = list(dna.get("digest", []))
+    brain = dna.get("brain") or ()
+    digest = dna.get("digest") or ()
     toxic_cost = 1 if dna.get("toxic_hash") else 0
     traits = normalize_traits(dna.get("traits"))
-    trait_cost = sum(traits.values()) // 4 + (1 if traits.get("armor", 0) >= 3 else 0)
+    trait_cost = min(3, sum(traits.values()) // 6) + (1 if traits.get("armor", 0) >= 3 else 0)
 
-    logical_len = len(fast_dumps(dna, sort_keys=True))
-    complexity_cost = logical_len // 340
-    brain_cost = len(brain) // 6
+    logical_len = 80 + len(brain) * 14 + len(digest) * 10 + len(traits) * 18
+    complexity_cost = min(2, logical_len // 180)
+    brain_cost = min(2, len(brain) // 5)
     ap_cost = (max_ap - 1) // 2
-    eff_cost = max(0, (eff_pct - 35) // 30)
-    digest_cost = max(0, (len(digest) - 1) // 2)
-    vision_cost = VISION_BMR_COST.get(vision, 2)
+    eff_cost = max(0, (eff_pct - 45) // 35)
+    digest_cost = max(0, (len(digest) - 2) // 3)
+    vision_cost = VISION_BMR_COST.get(vision, 1)
 
     total = int(base_bmr) + vision_cost + ap_cost + eff_cost + digest_cost + brain_cost + toxic_cost + trait_cost + complexity_cost
-    return max(1, int(total))
+    return max(2, int(total))
 
 
 def classify_diet_role(digest: list[str]) -> str:

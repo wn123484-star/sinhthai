@@ -63,7 +63,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "4.0.0-alife",
+            "version": "5.0.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }
@@ -187,6 +187,12 @@ def _register_v2_routes(app: FastAPI, queries: GodEyeQueries) -> None:
     def api_events(limit: int = Query(80, ge=5, le=400), category: str = Query("")) -> dict[str, Any]:
         return {"items": _safe_query(lambda: queries.get_events(limit=limit, category=category))}
 
+    @app.get("/api/traits-catalog")
+    def api_traits_catalog() -> dict[str, Any]:
+        from entities.traits_catalog import TRAIT_FAMILIES_VI, get_trait_catalog_public
+        items = get_trait_catalog_public()
+        return {"total": len(items), "families": TRAIT_FAMILIES_VI, "traits": items}
+
     @app.post("/api/commands")
     def api_commands(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return _enqueue_command_body(queries, body)
@@ -259,7 +265,7 @@ def _register_ws_route(app: FastAPI, queries: GodEyeQueries, db_path: Path, ws_i
             while True:
                 if db_path.exists():
                     try:
-                        raw_frame = queries.get_universe_frame_json(entity_limit=3500)
+                        raw_frame = queries.get_universe_frame_json(entity_limit=4500)
                         await websocket.send_text(raw_frame)
                         bytes_sent += len(raw_frame)
                         elapsed = time.perf_counter() - window_start

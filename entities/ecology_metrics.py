@@ -9,7 +9,8 @@ from collections import Counter
 from typing import Any
 
 from core.validator import CORE_EXTENSIONS
-from entities.creature import CONDITIONAL_GATES, classify_diet_role, compute_cognitive_iq
+from entities.creature import CONDITIONAL_GATES, classify_guild, compute_cognitive_iq
+from entities.traits_catalog import TRAIT_SPECS, get_trait_catalog_public
 
 
 def _shannon_diversity(species_counts: dict[str, int]) -> tuple[float, float]:
@@ -77,11 +78,8 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
         sum_gen += gen
         max_gen = max(max_gen, gen)
         dna = json.loads(r["dna_json"]) if r["dna_json"] else {}
-        digest = [str(d).lstrip(".").lower() for d in dna.get("digest", ["food"])]
-        role = classify_diet_role([f".{d}" for d in digest])
-        trophic[role] = trophic.get(role, 0) + 1
-        if any(d not in CORE_EXTENSIONS for d in digest):
-            trophic["waste_eater"] += 1
+        guild = classify_guild(dna)
+        trophic[guild] = trophic.get(guild, 0) + 1
         sum_v += int(dna.get("vision", 0))
         sum_ap += int(dna.get("max_ap", 1))
         sum_eff += int(dna.get("efficiency_pct", 50))
@@ -116,6 +114,9 @@ def _summarize_cells(cell_rows: list[Any]) -> dict[str, Any]:
         "max_gen": max_gen,
         "avg_gen": round(sum_gen / n, 2) if n else 0.0,
         "emergent_traits": dict(trait_counts),
+        "traits_catalog_total": len(TRAIT_SPECS),
+        "traits_emerged_count": len(trait_counts),
+        "trait_catalog": get_trait_catalog_public(),
         "dna_complexity": {
             "avg_vision": round(sum_v / n, 2) if n else 0.0,
             "avg_max_ap": round(sum_ap / n, 2) if n else 0.0,
@@ -193,6 +194,9 @@ def compute_ecology_analytics_from_db(conn: sqlite3.Connection) -> dict[str, Any
         "trophic_pyramid": cell_info["trophic"],
         "dna_complexity": cell_info["dna_complexity"],
         "emergent_traits": cell_info["emergent_traits"],
+        "traits_catalog_total": cell_info["traits_catalog_total"],
+        "traits_emerged_count": cell_info["traits_emerged_count"],
+        "trait_catalog": get_trait_catalog_public(),
         "vital_rates_100t": {
             "births_net": births_100,
             "deaths_net": deaths_100,
