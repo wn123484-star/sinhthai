@@ -48,42 +48,46 @@ class AutoTuner:
         self.last_tick = tick
         notes: list[str] = []
 
-        # 1. CPU & Tick-Pacing Auto-Balance (protects 1-vCPU 24/7 servers from saturation)
+        # 1. CPU & Tick-Pacing Auto-Balance (respects user-locked speed & tuning; only throttles extreme CPU > 88%) # [ALIFE-V6-CTRL]
+        ctrl = getattr(engine, "runtime_controls", None)
+        locked_spd = bool(ctrl and ctrl.user_locked_speed)
         cur_rate = int(engine.live_tick_rate_ms if engine.live_tick_rate_ms is not None else self.base_tick_rate_ms)
-        if cur_rate > 0:
-            if cpu_pct >= 78.0 or tick_ms > max(60.0, cur_rate * 0.85):
+        if cur_rate > 0 and (not locked_spd or cpu_pct >= 90.0):
+            if cpu_pct >= (90.0 if locked_spd else 78.0) or (not locked_spd and tick_ms > max(60.0, cur_rate * 0.85)):
                 new_rate = min(500, cur_rate + 25)
                 if new_rate != cur_rate:
                     engine.live_tick_rate_ms = new_rate
                     notes.append(f"Giãn nhịp tick {cur_rate}→{new_rate}ms (CPU {cpu_pct:.0f}%)")
-            elif cpu_pct <= 45.0 and cur_rate > self.base_tick_rate_ms and tick_ms < cur_rate * 0.55:
+            elif not locked_spd and cpu_pct <= 45.0 and cur_rate > self.base_tick_rate_ms and tick_ms < cur_rate * 0.55:
                 new_rate = max(self.base_tick_rate_ms, cur_rate - 15)
                 if new_rate != cur_rate:
                     engine.live_tick_rate_ms = new_rate
                     notes.append(f"Tăng tốc tick {cur_rate}→{new_rate}ms (CPU rảnh {cpu_pct:.0f}%)")
 
-        # 2. Food-Flow Auto-Balance (supports 500-900+ concurrent living organisms safely below Ice Age)
+        # 2. Food-Flow Auto-Balance (respects user-locked food rate unless near Ice Age)
+        locked_food = bool(ctrl and ctrl.user_locked_food)
         cur_food_rate = engine.spawner.food_spawn_override
         eff_food_rate = self.base_food_spawn if cur_food_rate is None else int(cur_food_rate)
         low_band = max(260, snap.herbivores + 160)
         high_band = max(1100, snap.herbivores * 3 + 450)
-        if food_now < low_band and total_files < int(engine.settings.ice_age_trigger_files * 0.72):
+        if not locked_food and food_now < low_band and total_files < int(engine.settings.ice_age_trigger_files * 0.72):
             next_fr = min(12, eff_food_rate + 1)
             if next_fr != eff_food_rate:
                 engine.spawner.food_spawn_override = next_fr
                 notes.append(f"Tăng rơi thức ăn {eff_food_rate}→{next_fr}/hang (.food={food_now})")
-        elif (food_now > high_band or total_files > int(engine.settings.ice_age_trigger_files * 0.80)) and eff_food_rate > 2:
+        elif (not locked_food and food_now > high_band or total_files > int(engine.settings.ice_age_trigger_files * 0.80)) and eff_food_rate > 2:
             next_fr = max(2, eff_food_rate - 1)
             if next_fr != eff_food_rate:
                 engine.spawner.food_spawn_override = next_fr
                 notes.append(f"Giảm rơi thức ăn {eff_food_rate}→{next_fr}/hang (.food={food_now}, files={total_files})")
 
-        # 3. Evolutionary Diversity Auto-Tuner (gentle mutation rate breathing)
+        # 3. Evolutionary Diversity Auto-Tuner (respects user-locked mutation rate)
+        locked_mut = bool(ctrl and ctrl.user_locked_mutation)
         cur_mut = int(engine.live_mutation_rate_pct if engine.live_mutation_rate_pct is not None else self.base_mutation_pct)
-        if snap.live_cells >= 18 and snap.shannon_h < 1.35 and cur_mut < 6:
+        if not locked_mut and snap.live_cells >= 18 and snap.shannon_h < 1.35 and cur_mut < 6:
             engine.live_mutation_rate_pct = cur_mut + 1
             notes.append(f"Tăng đột biến {cur_mut}%→{cur_mut + 1}% (H'={snap.shannon_h:.2f})")
-        elif snap.shannon_h >= 2.25 and cur_mut > self.base_mutation_pct:
+        elif not locked_mut and snap.shannon_h >= 2.25 and cur_mut > self.base_mutation_pct:
             engine.live_mutation_rate_pct = cur_mut - 1
             notes.append(f"Hạ đột biến {cur_mut}%→{cur_mut - 1}% (H'={snap.shannon_h:.2f})")
 

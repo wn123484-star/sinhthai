@@ -86,6 +86,25 @@
     });
   }
 
+  const UI_PREFS_KEY = "alife_godeye_prefs_v6";
+
+  function loadUiPrefs() {
+    try {
+      const raw = localStorage.getItem(UI_PREFS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveUiPref(key, val) {
+    try {
+      const cur = loadUiPrefs();
+      cur[key] = val;
+      localStorage.setItem(UI_PREFS_KEY, JSON.stringify(cur));
+    } catch (_) { /* ignore quota/private mode */ }
+  }
+
   global.GodEyeApi = {
     SEASON_VI,
     ROLE_VI,
@@ -94,9 +113,12 @@
     reqJson,
     showToast,
     sendCommand,
+    loadUiPrefs,
+    saveUiPref,
     loadTraitsCatalog,
     getTraitInfo,
     getTraitsCatalogCached: () => _traitsCatalogCache,
+    getControls: () => reqJson("/api/controls"),
     getUniverse: (limit) => reqJson(`/api/universe?limit=${limit || 4500}`),
     getCreature: (id) => reqJson(`/api/creature/${encodeURIComponent(id)}`),
     getFolder: (id) => reqJson(`/api/folder/${encodeURIComponent(id)}`),

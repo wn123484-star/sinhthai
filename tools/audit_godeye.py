@@ -102,7 +102,7 @@ def benchmark_15k_queries() -> dict[str, object]:
 def _verify_v1_v2_rest_and_genebank(client: TestClient, eng: SimulationEngine, errors: list[str]) -> tuple[bool, bool, bool]:
     endpoints_ok = True
     v1_v2_paths = (
-        "/", "/api/health", "/api/state", "/api/universe", "/api/metrics", "/api/lineage", "/api/fossils",
+        "/", "/api/health", "/api/controls", "/api/state", "/api/universe", "/api/metrics", "/api/lineage", "/api/fossils",
         "/api/analytics", "/api/telemetry", "/api/lineage/tree", "/api/traits-catalog", "/api/gene-bank", "/api/snapshots", "/api/events",
     )
     for path in v1_v2_paths:

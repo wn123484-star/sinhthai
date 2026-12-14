@@ -63,7 +63,7 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
     def api_health() -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": "ok",
-            "version": "5.0.0-alife",
+            "version": "6.0.0-alife",
             "db_exists": db_path.exists(),
             "mode": "read_only_wal",
         }
@@ -80,14 +80,22 @@ def _register_v1_routes(app: FastAPI, queries: GodEyeQueries, db_path: Path) -> 
                     "disk_free_mb": tel.get("disk_free_mb", 0.0),
                     "autotuner": tel.get("autotuner", {}),
                     "watchdog": tel.get("watchdog", {}),
+                    "controls": queries.get_runtime_controls(),
                 })
             except sqlite3.OperationalError:
                 pass
         return out
 
+    @app.get("/api/controls")
+    def api_controls() -> dict[str, Any]:
+        return {"version": "6.0.0-alife", "controls": _safe_query(queries.get_runtime_controls)}
+
     @app.get("/api/state")
     def api_state() -> dict[str, Any]:
-        return _safe_query(queries.get_state_summary)
+        st = _safe_query(queries.get_state_summary)
+        st["version"] = "6.0.0-alife"
+        st["controls"] = _safe_query(queries.get_runtime_controls)
+        return st
 
     @app.get("/api/universe")
     def api_universe(limit: int = Query(4000, ge=50, le=20000)) -> Response:
@@ -300,9 +308,19 @@ def create_godeye_app(
         finally:
             queries.close()
 
-    app = FastAPI(title="A-Life GodEye Studio v2.0", version="2.0.0", lifespan=_lifespan)
+    app = FastAPI(title="A-Life GodEye Studio v6.0", version="6.0.0", lifespan=_lifespan)
     app.state.queries = queries
     app.state.ws_kbps = 0.0
+
+    @app.middleware("http")
+    async def _no_stale_static_cache(request: Any, call_next: Any) -> Any:
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

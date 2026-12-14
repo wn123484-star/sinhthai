@@ -228,8 +228,14 @@ html, body {
 .num-input { width: 76px; }
 .viz-canvas { width: 100%; height: 220px; border-radius: 10px; background: var(--bg-elevated); display: block; }
 .viz-canvas.tall { height: 290px; }
-.viz-canvas.tree-canvas { height: 430px; cursor: grab; touch-action: none; border: 1px solid var(--border-subtle); }
+.viz-canvas.tree-canvas { height: 560px; cursor: grab; touch-action: none; border: 1px solid var(--border-subtle); transition: height 0.2s ease; }
+.viz-canvas.tree-canvas.expanded { height: 820px; }
 .viz-canvas.tree-canvas:active { cursor: grabbing; }
+.ctrl-lock-badge {
+  padding: 6px 10px; border-radius: 8px; font-size: 11px; font-weight: 600;
+  background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35);
+  color: var(--text-main);
+}
 .tree-legend-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 11px; padding: 2px 4px;
 }

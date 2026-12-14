@@ -39,6 +39,8 @@ class GodEyeQueries:
         self._frame_cache_key: tuple[int, int] | None = None
         self._frame_cache_json: str = ""
         self._frame_cache_dict: dict[str, Any] | None = None
+        self._state_cache_dv: int | None = None
+        self._state_cache_dict: dict[str, Any] | None = None
 
     def _conn(self) -> sqlite3.Connection:
         if self._ro_conn is None:
@@ -108,6 +110,9 @@ class GodEyeQueries:
 
     def get_state_summary(self) -> dict[str, Any]:
         conn = self._conn()
+        dv = int(conn.execute("PRAGMA data_version").fetchone()[0])
+        if self._state_cache_dv == dv and self._state_cache_dict is not None:
+            return self._state_cache_dict
         latest = conn.execute("SELECT * FROM metrics_history ORDER BY tick DESC LIMIT 1").fetchone()
         latest_dict = dict(latest) if latest else {
             "tick": 0, "total_files": 0, "cells": 0, "herbivores": 0, "predators": 0,
@@ -193,7 +198,10 @@ class GodEyeQueries:
             alerts.append({"level": "WARNING", "code": "CLIMATE", "message": f"Khí hậu khắc nghiệt: {season_vi}"})
         if wastelands > 0:
             alerts.append({"level": "INFO", "code": "WASTELAND", "message": f"{wastelands} sinh cảnh đang ở trạng thái Vùng Đất Chết"})
-        return {"metrics": latest_dict, "folders": folders, "alerts": alerts}
+        res = {"metrics": latest_dict, "folders": folders, "alerts": alerts}
+        self._state_cache_dv = dv
+        self._state_cache_dict = res
+        return res
 
     def _build_species_palette(self, conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
         live_hashes = [
@@ -264,8 +272,15 @@ class GodEyeQueries:
             return f"SELECT COALESCE(json_group_array(json_array(entity_id, ext, folder_id, energy, is_inert, sh, pos_x, pos_y)), '[]') FROM ({inner})", params
         return inner, params
 
-    def _frame_extras(self, conn: sqlite3.Connection, summary: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None, dict[str, Any] | None]:
-        meta = self._read_meta_map(conn, ("recent_fx", "extinction_info", "governor_state"))
+    def get_runtime_controls(self) -> dict[str, Any]:
+        """Read persisted runtime controls (Pause, Speed 1x/5x/20x, Tuning, Climate) Read-Only. # [ALIFE-V6-CTRL]"""
+        conn = self._conn()
+        meta = self._read_meta_map(conn, ("runtime_controls",))
+        from core.runtime_controls import load_persisted_controls
+        return load_persisted_controls(self.backup_dir, meta.get("runtime_controls", "")).to_dict()
+
+    def _frame_extras(self, conn: sqlite3.Connection, summary: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
+        meta = self._read_meta_map(conn, ("recent_fx", "extinction_info", "governor_state", "runtime_controls"))
         fx_list: list[Any] = []
         if meta.get("recent_fx"):
             try:
@@ -286,7 +301,9 @@ class GodEyeQueries:
                 gov_state = json.loads(meta["governor_state"])
             except ValueError:
                 gov_state = None
-        return fx_list, ext_alert, gov_state
+        from core.runtime_controls import load_persisted_controls
+        ctrl = load_persisted_controls(self.backup_dir, meta.get("runtime_controls", "")).to_dict()
+        return fx_list, ext_alert, gov_state, ctrl
 
     def get_universe_frame(self, *, entity_limit: int = 4000) -> dict[str, Any]:
         """Return compact universe state with fair per-folder sampling <15ms. # [ALIFE-V2-T009]"""
@@ -299,12 +316,14 @@ class GodEyeQueries:
         summary = self.get_state_summary()
         palette = self._build_species_palette(conn)
         sql_ent, params = self._fair_entity_sql(summary, entity_limit, as_json=False)
-        fx_list, ext_alert, gov_state = self._frame_extras(conn, summary)
+        fx_list, ext_alert, gov_state, controls = self._frame_extras(conn, summary)
 
         raw_cur = conn.cursor()
         raw_cur.row_factory = None
         entities = raw_cur.execute(sql_ent, params).fetchall()
         frame = {
+            "version": "6.0.0-alife",
+            "controls": controls,
             "metrics": summary["metrics"],
             "folders": summary["folders"],
             "alerts": summary["alerts"],
@@ -454,7 +473,7 @@ class GodEyeQueries:
         ).fetchall():
             by_hash.setdefault(str(r["species_hash"]), dict(r))
 
-        for _ in range(5):
+        for _ in range(16):
             missing = list({
                 str(rec["parent_species_hash"])
                 for rec in by_hash.values()
@@ -462,8 +481,8 @@ class GodEyeQueries:
             })
             if not missing:
                 break
-            ph = ",".join("?" for _ in missing[:120])
-            fetched = conn.execute(f"SELECT * FROM species_registry WHERE species_hash IN ({ph})", missing[:120]).fetchall()
+            ph = ",".join("?" for _ in missing[:160])
+            fetched = conn.execute(f"SELECT * FROM species_registry WHERE species_hash IN ({ph})", missing[:160]).fetchall()
             if not fetched:
                 break
             for r in fetched:
@@ -515,14 +534,44 @@ class GodEyeQueries:
             item["svg"] = self._species_svg(sh, dna)
             nodes.append(item)
 
+        max_depth = self._assign_lineage_depths(by_hash, nodes)
         nodes.sort(key=lambda x: (not x["is_alive"], -int(x["population"]), -int(x.get("fitness_score", 0))))
         return {
             "window_start_tick": cutoff,
             "window_end_tick": max_tick,
             "live_cells_total": live_total,
             "live_species_count": len(live_pops),
+            "max_tree_depth": max_depth,
             "species": nodes,
         }
+
+    @staticmethod
+    def _assign_lineage_depths(by_hash: dict[str, dict[str, Any]], nodes: list[dict[str, Any]]) -> int:
+        """Compute topological depth (0 = founder, 1..N downward) for Top-Down Vertical Cladogram. # [ALIFE-V6-PHYLO]"""
+        memo: dict[str, int] = {}
+
+        def _depth(h: str, seen: set[str]) -> int:
+            if h in memo:
+                return memo[h]
+            rec = by_hash.get(h)
+            if rec is None:
+                return 0
+            p = str(rec.get("parent_species_hash") or "")
+            if not p or p == h or p not in by_hash or p in seen:
+                memo[h] = 0
+                return 0
+            seen.add(h)
+            d = _depth(p, seen) + 1
+            memo[h] = d
+            return d
+
+        max_d = 0
+        for item in nodes:
+            d = _depth(str(item["species_hash"]), set())
+            item["tree_depth"] = d
+            if d > max_d:
+                max_d = d
+        return max_d
 
     def get_lineage_tree_and_fossils(self) -> dict[str, Any]:
         tree = self.get_active_lineage(include_all=True)

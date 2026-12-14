@@ -132,7 +132,16 @@ def _resolve_predation_defenses(
             return True
 
     acid_eff = max(0, int(src_traits.get("acid_spit", 0)) - int(dst_traits.get("acid_resist", 0)))
-    prey_armor = max(0, int(dst_traits.get("armor", 0)) + int(dst_traits.get("bio_shield", 0)) - acid_eff)
+    colony_armor = 0
+    if int(dst_traits.get("colony_fusion", 0)) >= 1:
+        kin_def = sum(
+            1 for eid in f_eids
+            if eid in engine.cache.entities and engine.cache.entities[eid].ext == "cell"
+            and engine.cache.entities[eid].species_hash == dst.species_hash
+        )
+        if kin_def >= 2:
+            colony_armor = 1
+    prey_armor = max(0, int(dst_traits.get("armor", 0)) + int(dst_traits.get("bio_shield", 0)) + colony_armor - acid_eff)
     pred_ferocity = int(src_traits.get("ferocity", 0)) + int(src_traits.get("jaw_crush", 0)) + (1 if int(src_traits.get("venom_gland", 0)) >= 2 else 0)
     cur_f = engine.cache.folders.get(src.folder_id)
     if int(src_traits.get("ambush", 0)) >= 1 and cur_f is not None and cur_f.level >= 3:
@@ -187,10 +196,16 @@ def handle_eat_interaction(
     if f".{dst.ext}" not in digest:
         return True
 
-    # Contact with .virx infects predator even if trying to digest it
+    # Contact with .virx: viral_phage_shield neutralizes phage; otherwise infects predator # [ALIFE-V6-REDQUEEN]
     if dst.ext == "virx":
-        src.infected_until_tick = engine.tick + engine.settings.physics.virus_duration_ticks
-        engine.cache.mark_entity_dirty(src.entity_id)
+        src_tr = src_dna.get("traits") or {}
+        phage_shield = int(src_tr.get("viral_phage_shield", 0)) + int(src_tr.get("vir_immunity", 0))
+        if phage_shield < 2:
+            dur = engine.settings.physics.virus_duration_ticks
+            if int(src_tr.get("thick_membrane", 0)) >= 1 or phage_shield == 1:
+                dur = max(12, dur // 2)
+            src.infected_until_tick = engine.tick + dur
+            engine.cache.mark_entity_dirty(src.entity_id)
         if dst.energy == 0:
             dst.is_dead = 1
             engine.cache.remove_entity(dst.entity_id)

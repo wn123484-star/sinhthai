@@ -352,10 +352,13 @@ class Spawner:
                     if sub_folder.file_count < 420:
                         self._spawn_single_matter(cache, sub_folder, "dung", 145, tick, is_init=False, subtype="CARR")
 
-        if tick >= 80 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
-            if total_files + food_added < self.settings.max_files:
-                target = self.rng.choice(occupied if occupied else frontier)
-                if self._spawn_single_matter(cache, target, "virx", 0, tick, is_init=False):
+        # Kill-the-Winner Red Queen .virx spawning: targets overcrowded single-species caves & DAM (capped at 24) # [ALIFE-V6-REDQUEEN]
+        if tick >= 60 and eco.virx_spawn_interval > 0 and tick % eco.virx_spawn_interval == 0:
+            virx_now = sum(1 for e in cache.entities.values() if e.ext == "virx" and not e.is_dead)
+            if virx_now < 24 and total_files + food_added < self.settings.max_files:
+                pool_v = occupied if occupied else frontier
+                target = max(pool_v, key=lambda f: f.file_count + (40 if f.biome == "DAM" else 0))
+                if self._spawn_single_matter(cache, target, "virx", 0, tick, is_init=False, subtype="PHAG"):
                     virx_added += 1
         return {"food": food_added, "virx": virx_added}
 

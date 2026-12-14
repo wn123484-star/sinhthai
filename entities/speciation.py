@@ -92,10 +92,27 @@ class SpeciationTracker:
         return f"{prefix}-{title}-{self._species_counter:02d}", role
 
     def _find_parent_species(self, engine: SimulationEngine, cell: EntityRecord) -> str | None:
-        for pid in (cell.parent_m, cell.parent_f):
-            if pid in engine.cache.entities:
-                return engine.cache.entities[pid].species_hash
-        return None
+        """Trace exact birth-recorded parent species across generations (zero orphan chains!). # [ALIFE-V6-PHYLO]"""
+        cand = cell.parent_species_hash or engine.cache.species_parent_links.get(cell.species_hash, "")
+        if not cand:
+            for pid in (cell.parent_m, cell.parent_f):
+                if pid in engine.cache.entities:
+                    cand = engine.cache.entities[pid].species_hash
+                    break
+        if not cand or cand == cell.species_hash:
+            return None
+        # If intermediate transitional mutant wasn't registered, bridge smoothly up to 4 hops to registered ancestor
+        seen = {cell.species_hash}
+        cur = cand
+        for _ in range(4):
+            if cur in engine.cache.species:
+                return cur
+            nxt = engine.cache.species_parent_links.get(cur, "")
+            if not nxt or nxt in seen:
+                break
+            seen.add(nxt)
+            cur = nxt
+        return cand
 
     def evaluate_tick(self, engine: SimulationEngine, tick: int) -> int:
         """Update living species stats, confirm >=3 gen strains, archive extinctions. # [ALIFE-T026]"""
@@ -179,11 +196,20 @@ class SpeciationTracker:
         return confirmed_alive
 
     def _prune_ram_species(self, cache: Any, tick: int) -> None:
-        """Strictly bound dead species in RAM (<350 dead entries) so 24/7 memory stays flat forever. # [ALIFE-V5-247]"""
+        """Bound dead species in RAM (<250 unreferenced dead entries) while keeping active ancestor chains intact. # [ALIFE-V6-PHYLO]"""
+        protected: set[str] = set()
+        for sh, rec in cache.species.items():
+            if int(rec.get("population", 0)) > 0:
+                cur = rec.get("parent_species_hash")
+                hops = 0
+                while cur and cur in cache.species and cur not in protected and hops < 16:
+                    protected.add(str(cur))
+                    cur = cache.species[cur].get("parent_species_hash")
+                    hops += 1
         dead_items = [
             (int(rec.get("last_seen_tick", 0)), sh)
             for sh, rec in cache.species.items()
-            if int(rec.get("population", 0)) <= 0
+            if int(rec.get("population", 0)) <= 0 and sh not in protected
         ]
         if len(dead_items) <= 250:
             return

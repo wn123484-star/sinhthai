@@ -92,11 +92,11 @@ def _mutate_emergent_traits(
 
     chosen = pick_catalyst_trait(digest, rng, diet_catalyst=diet_catalyst, folder_biome=folder_biome)
     cur = out.get(chosen, 0)
-    if cur == 0 and len(out) >= 14:
-        # Replace a random low-level trait if genome is already packed with 14 traits
+    if cur == 0 and len(out) >= 18:
+        # Replace a random low-level trait if genome is already packed with 18 traits # [ALIFE-V6-TRAITS]
         drop_k = rng.choice(list(out.keys()))
         out.pop(drop_k, None)
-    delta = 1 if (cur == 0 or rng.random() < 0.68) else -1
+    delta = 1 if (cur == 0 or rng.random() < 0.72) else -1
     new_val = max(0, min(TRAIT_LIMITS.get(chosen, 2), cur + delta))
     if new_val > 0:
         out[chosen] = new_val
@@ -128,8 +128,8 @@ def mutate_dna(
     traits = normalize_traits(dna.get("traits"))
     shed_waste_ext: str | None = None
 
-    if rng.random() < (p * (1.5 if cat in ("ALGA", "MYCO") else 1.15)):
-        delta_v = 1 if (out["vision"] < 2 and rng.random() < 0.65) else rng.choice((-1, 1))
+    if rng.random() < (p * (1.75 if cat in ("ALGA", "MYCO", "MINR") else 1.35)):
+        delta_v = 1 if (out["vision"] < 2 and rng.random() < 0.74) else rng.choice((-1, 1))
         out["vision"] = max(0, min(3, out["vision"] + delta_v))
     if rng.random() < (p * (1.3 if cat == "ALGA" else 1.0)):
         out["max_ap"] = max(1, min(5, out["max_ap"] + rng.choice((-1, 1))))
@@ -144,10 +144,13 @@ def mutate_dna(
         motifs = (
             ("IF_NO_FOOD", "SEEK_FOOD"),
             ("IF_DANGER", "FLEE_PREDATOR"),
+            ("IF_PHER_WARN", "FLEE_PREDATOR"),
+            ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
             ("IF_READY", "REPRODUCE"),
             ("IF_HUNGRY", "EAT"),
             ("IF_HUNGRY", "SEEK_FOOD"),
             ("IF_CROWDED", "DIG"),
+            ("IF_NO_FOOD", "DIG"),
             ("IF_READY", "SHARE_KIN"),
             ("TEND_FLORA", "EAT"),
             ("EAT", "REST"),
@@ -299,7 +302,15 @@ def handle_reproduction(
         queue_index=engine._queue_seq,
         pos_x=max(0.1, min(0.9, mother.pos_x + engine.rng.uniform(-0.06, 0.06))),
         pos_y=max(0.1, min(0.9, mother.pos_y + engine.rng.uniform(-0.06, 0.06))),
+        parent_species_hash=mother.species_hash,
     )
+    if mother.species_hash and child_rec.species_hash != mother.species_hash:
+        links = engine.cache.species_parent_links
+        if child_rec.species_hash not in links:
+            if len(links) >= 8000:
+                for k in list(links.keys())[:2000]:
+                    links.pop(k, None)
+            links[child_rec.species_hash] = mother.species_hash
     engine.cache.upsert_entity(child_rec)
     engine.cache.push_fx({"type": "SPLIT", "tick": engine.tick, "folder_id": folder.folder_id, "src_id": mother.entity_id, "child_id": child_rec.entity_id})
     io_ops.append(IOOperation(kind="WRITE", folder=folder.rel_path, filename=child_rec.filename, data=raw, enforce_capacity=False))

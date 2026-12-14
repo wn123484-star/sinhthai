@@ -9,7 +9,7 @@ from typing import Any
 from core.config import PhysicsConfig
 from core.state_db import EntityRecord, FolderRecord, WorldMemoryCache, generate_cell_filename
 from core.validator import fast_dumps, sign_payload, validate_extension
-from entities.traits_catalog import TRAIT_LIMITS_54
+from entities.traits_catalog import TRAIT_LIMITS_64
 
 
 VALID_BRAIN_OPS = (
@@ -33,9 +33,11 @@ VALID_BRAIN_OPS = (
     "IF_DANGER",
     "IF_NO_FOOD",
     "IF_CROWDED",
+    "IF_PHER_FOOD",
+    "IF_PHER_WARN",
 )
 
-CONDITIONAL_GATES = frozenset({"IF_HUNGRY", "IF_READY", "IF_DANGER", "IF_NO_FOOD", "IF_CROWDED"})
+CONDITIONAL_GATES = frozenset({"IF_HUNGRY", "IF_READY", "IF_DANGER", "IF_NO_FOOD", "IF_CROWDED", "IF_PHER_FOOD", "IF_PHER_WARN"})
 SMART_ACTION_OPS = frozenset({"SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR", "SHARE_KIN", "TEND_FLORA", "REST"})
 FUNCTIONAL_MOTIFS = frozenset({
     ("IF_HUNGRY", "EAT"),
@@ -44,6 +46,9 @@ FUNCTIONAL_MOTIFS = frozenset({
     ("IF_READY", "REPRODUCE"),
     ("IF_READY", "SHARE_KIN"),
     ("IF_DANGER", "FLEE_PREDATOR"),
+    ("IF_DANGER", "EMIT_PHEROMONE"),
+    ("IF_PHER_WARN", "FLEE_PREDATOR"),
+    ("IF_PHER_FOOD", "FOLLOW_PHEROMONE"),
     ("IF_NO_FOOD", "SEEK_FOOD"),
     ("IF_NO_FOOD", "HUNT_PREY"),
     ("IF_NO_FOOD", "MOVE_DOWN"),
@@ -57,7 +62,7 @@ FUNCTIONAL_MOTIFS = frozenset({
 })
 
 VISION_BMR_COST = {0: 0, 1: 0, 2: 0, 3: 1}
-TRAIT_LIMITS: dict[str, int] = dict(TRAIT_LIMITS_54)
+TRAIT_LIMITS: dict[str, int] = dict(TRAIT_LIMITS_64)
 
 
 def normalize_traits(raw_traits: Any) -> dict[str, int]:
@@ -96,8 +101,15 @@ def compute_cognitive_iq(dna: dict[str, Any]) -> int:
             motif_hits += 1
     coop_bonus = (6 if "SHARE_KIN" in smart else 0) + (6 if "TEND_FLORA" in smart else 0)
     traits = normalize_traits(dna.get("traits"))
-    neural_bonus = int(traits.get("memory_trace", 0)) * 4 + int(traits.get("neural_plasticity", 0)) * 3 + int(traits.get("echolocation", 0)) * 3
-    iq = vision * 8 + min(24, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(12, coop_bonus + neural_bonus)
+    neural_bonus = (
+        int(traits.get("memory_trace", 0)) * 4
+        + int(traits.get("epigenetic_memory", 0)) * 4
+        + int(traits.get("neural_plasticity", 0)) * 3
+        + int(traits.get("echolocation", 0)) * 3
+        + int(traits.get("signal_grammar", 0)) * 3
+        + int(traits.get("optic_fovea", 0)) * 2
+    )
+    iq = vision * 8 + min(26, len(gates) * 8) + min(28, len(smart) * 7) + min(20, motif_hits * 7) + min(14, coop_bonus + neural_bonus)
     return max(0, min(100, int(iq)))
 
 
@@ -246,6 +258,7 @@ def create_cell_record(
     queue_index: int = 0,
     pos_x: float | None = None,
     pos_y: float | None = None,
+    parent_species_hash: str = "",
 ) -> tuple[EntityRecord, bytes]:
     """Instantiate a living .cell EntityRecord + signed payload bytes. # [ALIFE-T009]"""
     traits = normalize_traits(dna.get("traits"))
@@ -306,6 +319,7 @@ def create_cell_record(
         dna_cache=clean_dna,
         disk_dirty=False,
         diet_role=classify_diet_role(clean_dna["digest"]),
+        parent_species_hash=parent_species_hash if parent_species_hash != species_hash else "",
     )
     return rec, raw
 

@@ -1,4 +1,4 @@
-// Tab 2: Interactive Hierarchical Cladogram (Phylogenetic Tree), Comparison, Gene Bank & Fossils [ALIFE-V5-UI]
+// Tab 2: Top-Down Vertical Deep Cladogram (Phylogenetic Tree), Comparison, Gene Bank & Fossils [ALIFE-V6-PHYLO]
 (function (global) {
   "use strict";
 
@@ -33,13 +33,14 @@
       this.elitesData = [];
       this.liveCellsTotal = 0;
       this.liveSpeciesCount = 0;
+      this.maxTreeDepth = 0;
       this.compareList = [];
       this.selectedGeneIds = new Set();
 
-      // Interactive Cladogram viewport & node hit map
+      // Interactive Top-Down Vertical Cladogram state
       this.scale = 1.0;
-      this.ox = 36;
-      this.oy = 26;
+      this.ox = 48;
+      this.oy = 28;
       this.dragging = false;
       this.dragMoved = false;
       this.lastMouse = { x: 0, y: 0 };
@@ -54,16 +55,38 @@
     }
 
     _bindControls() {
+      const prefs = global.GodEyeApi.loadUiPrefs();
       const search = document.getElementById("lineage-search");
       const filter = document.getElementById("lineage-filter");
       const treeMode = document.getElementById("lineage-tree-mode");
+
+      if (treeMode && prefs.lineageTreeMode) treeMode.value = prefs.lineageTreeMode;
+      if (filter && prefs.lineageFilter) filter.value = prefs.lineageFilter;
+      if (this.treeCanvas && prefs.treeExpanded) this.treeCanvas.classList.add("expanded");
+
       if (search) search.addEventListener("input", () => { this.renderSpeciesList(); this._rebuildAndDrawTree(false); });
-      if (filter) filter.addEventListener("change", () => this.renderSpeciesList());
-      if (treeMode) treeMode.addEventListener("change", () => this._rebuildAndDrawTree(true));
+      if (filter) {
+        filter.addEventListener("change", () => {
+          global.GodEyeApi.saveUiPref("lineageFilter", filter.value);
+          this.renderSpeciesList();
+        });
+      }
+      if (treeMode) {
+        treeMode.addEventListener("change", () => {
+          global.GodEyeApi.saveUiPref("lineageTreeMode", treeMode.value);
+          this._rebuildAndDrawTree(true);
+        });
+      }
 
       document.getElementById("btn-tree-zin")?.addEventListener("click", () => this._zoomTree(1.22));
       document.getElementById("btn-tree-zout")?.addEventListener("click", () => this._zoomTree(0.82));
       document.getElementById("btn-tree-fit")?.addEventListener("click", () => this._fitTreeToCanvas());
+      document.getElementById("btn-tree-expand")?.addEventListener("click", () => {
+        if (!this.treeCanvas) return;
+        const exp = this.treeCanvas.classList.toggle("expanded");
+        global.GodEyeApi.saveUiPref("treeExpanded", exp);
+        setTimeout(() => this._fitTreeToCanvas(), 220);
+      });
 
       const clearBtn = document.getElementById("btn-compare-clear");
       if (clearBtn) {
@@ -199,7 +222,7 @@
       const py = cy !== undefined ? cy : rect.height / 2;
       const wx = (px - this.ox) / this.scale;
       const wy = (py - this.oy) / this.scale;
-      this.scale = Math.max(0.28, Math.min(2.8, this.scale * factor));
+      this.scale = Math.max(0.22, Math.min(2.8, this.scale * factor));
       this.ox = px - wx * this.scale;
       this.oy = py - wy * this.scale;
       this._renderTreeCanvas();
@@ -208,20 +231,20 @@
     _fitTreeToCanvas() {
       if (!this.treeCanvas || !this.layoutNodes.length) return;
       const rect = this.treeCanvas.getBoundingClientRect();
-      const cw = Math.max(320, rect.width || 700);
-      const ch = Math.max(340, rect.height || 430);
+      const cw = Math.max(360, rect.width || 800);
+      const ch = Math.max(420, rect.height || 560);
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const n of this.layoutNodes) {
-        minX = Math.min(minX, n.x - 24);
-        maxX = Math.max(maxX, n.x + 210);
-        minY = Math.min(minY, n.y - 24);
-        maxY = Math.max(maxY, n.y + 24);
+        minX = Math.min(minX, n.x - 86);
+        maxX = Math.max(maxX, n.x + 86);
+        minY = Math.min(minY, n.y - 34);
+        maxY = Math.max(maxY, n.y + 56);
       }
-      const bw = Math.max(120, maxX - minX);
-      const bh = Math.max(120, maxY - minY);
-      this.scale = Math.max(0.35, Math.min(1.25, Math.min((cw - 32) / bw, (ch - 32) / bh)));
-      this.ox = (cw - bw * this.scale) / 2 - minX * this.scale;
-      this.oy = (ch - bh * this.scale) / 2 - minY * this.scale;
+      const bw = Math.max(240, maxX - minX);
+      const bh = Math.max(200, maxY - minY);
+      this.scale = Math.max(0.28, Math.min(1.18, Math.min((cw - 96) / bw, (ch - 36) / bh)));
+      this.ox = 72 + (cw - 84 - bw * this.scale) / 2 - minX * this.scale;
+      this.oy = 18 + (ch - 36 - bh * this.scale) / 2 - minY * this.scale;
       this._renderTreeCanvas();
     }
 
@@ -231,10 +254,10 @@
       const wx = (clientX - rect.left - this.ox) / this.scale;
       const wy = (clientY - rect.top - this.oy) / this.scale;
       let best = null;
-      let bestD = 22 / Math.max(0.45, this.scale);
+      let bestD = 26 / Math.max(0.45, this.scale);
       for (const n of this.layoutNodes) {
         const d = Math.hypot(wx - n.x, wy - n.y);
-        if (d <= Math.max(bestD, n.r + 8)) {
+        if (d <= Math.max(bestD, n.r + 12)) {
           bestD = d;
           best = n;
         }
@@ -254,11 +277,12 @@
         this.elitesData = tree.elites || [];
         this.liveCellsTotal = Number(tree.live_cells_total ?? 0);
         this.liveSpeciesCount = Number(tree.live_species_count ?? 0);
+        this.maxTreeDepth = Number(tree.max_tree_depth ?? 0);
 
         const sumEl = document.getElementById("lineage-live-summary");
         if (sumEl) {
           const histTotal = this.speciesData.length;
-          sumEl.innerHTML = `Đồng bộ thời gian thực: <strong>${this.liveSpeciesCount} loài đang sống</strong> • <strong>${this.liveCellsTotal.toLocaleString("vi-VN")} cá thể sống</strong> (đang nạp ${histTotal} nút phát sinh &amp; tổ tiên)`;
+          sumEl.innerHTML = `Đồng bộ thời gian thực: <strong>${this.liveSpeciesCount} loài đang sống</strong> • <strong>${this.liveCellsTotal.toLocaleString("vi-VN")} cá thể sống</strong> • Chiều sâu phát sinh: <strong>${this.maxTreeDepth + 1} tầng</strong> (nạp ${histTotal} nút tổ tiên &amp; hậu duệ)`;
         }
 
         this._rebuildAndDrawTree(!this._hasFittedOnce);
@@ -303,7 +327,7 @@
             keep.add(s.species_hash);
             let p = s.parent_species_hash;
             let hops = 0;
-            while (p && byHash.has(p) && !keep.has(p) && hops < 8) {
+            while (p && byHash.has(p) && !keep.has(p) && hops < 16) {
               keep.add(p);
               p = byHash.get(p).parent_species_hash;
               hops += 1;
@@ -311,9 +335,9 @@
           }
         }
         pool = this.speciesData.filter((s) => keep.has(s.species_hash));
-        if (!pool.length) pool = this.speciesData.slice(0, 60);
+        if (!pool.length) pool = this.speciesData.slice(0, 72);
       } else {
-        pool = this.speciesData.slice(0, 140);
+        pool = this.speciesData.slice(0, 160);
       }
 
       if (q) {
@@ -325,7 +349,7 @@
             keepQ.add(s.species_hash);
             let p = s.parent_species_hash;
             let hops = 0;
-            while (p && byHash.has(p) && hops < 6) {
+            while (p && byHash.has(p) && hops < 16) {
               keepQ.add(p);
               p = byHash.get(p).parent_species_hash;
               hops += 1;
@@ -364,35 +388,35 @@
       roots.sort(sortFn);
       for (const list of children.values()) list.sort(sortFn);
 
-      // DFS Leaf-Order Cladogram layout (zero overlap, clean branch spacing)
-      const colStep = 220;
-      const rowStep = 40;
-      let nextLeafRow = 0;
+      // TOP-DOWN VERTICAL CLADOGRAM LAYOUT (Founders at TOP, descendants cascading DOWNWARD!) # [ALIFE-V6-PHYLO]
+      const colStep = 152;
+      const rowStep = 132;
+      let nextLeafCol = 0;
       const nodeMap = new Map();
       const visited = new Set();
 
-      const placeSubtree = (sp, depth) => {
-        if (visited.has(sp.species_hash)) return nodeMap.get(sp.species_hash)?.y ?? 0;
+      const placeVertical = (sp, depth) => {
+        if (visited.has(sp.species_hash)) return nodeMap.get(sp.species_hash)?.x ?? 0;
         visited.add(sp.species_hash);
         const kids = (children.get(sp.species_hash) || []).filter((k) => !visited.has(k.species_hash));
-        let y;
+        let x;
         if (!kids.length) {
-          y = 32 + nextLeafRow * rowStep;
-          nextLeafRow += 1;
+          x = 120 + nextLeafCol * colStep;
+          nextLeafCol += 1;
         } else {
-          const ys = kids.map((k) => placeSubtree(k, depth + 1));
-          y = (Math.min(...ys) + Math.max(...ys)) / 2;
+          const xs = kids.map((k) => placeVertical(k, depth + 1));
+          x = (Math.min(...xs) + Math.max(...xs)) / 2;
         }
         const pop = Number(sp.population || 0);
-        const r = pop > 0 ? Math.max(8, Math.min(18, 7 + Math.sqrt(pop) * 1.1)) : 6;
-        const node = { x: 48 + depth * colStep, y, r, sp, depth };
-        nodeMap.set(sp.species_hash, node);
-        return y;
+        const r = pop > 0 ? Math.max(12, Math.min(24, 10 + Math.sqrt(pop) * 1.3)) : 8;
+        const y = 64 + depth * rowStep;
+        nodeMap.set(sp.species_hash, { x, y, r, sp, depth });
+        return x;
       };
 
       for (const r of roots) {
-        placeSubtree(r, 0);
-        nextLeafRow += 0.35; // gentle clade separation between distinct roots
+        placeVertical(r, 0);
+        nextLeafCol += 0.45; // clear gap between distinct founder clades
       }
 
       this.layoutNodes = Array.from(nodeMap.values());
@@ -402,7 +426,7 @@
         if (pHash && nodeMap.has(pHash)) {
           const p = nodeMap.get(pHash);
           this.layoutEdges.push({
-            px: p.x, py: p.y, cx: n.x, cy: n.y,
+            px: p.x, py: p.y + p.r, cx: n.x, cy: n.y - n.r,
             sp: n.sp,
             alive: (n.sp.population || 0) > 0,
           });
@@ -417,8 +441,8 @@
       if (!c) return;
       const rect = c.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(320, rect.width || 700);
-      const h = Math.max(340, rect.height || 430);
+      const w = Math.max(360, rect.width || 800);
+      const h = Math.max(420, rect.height || 560);
       if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr)) {
         c.width = Math.floor(w * dpr);
         c.height = Math.floor(h * dpr);
@@ -436,82 +460,95 @@
         return;
       }
 
-      // Compute ancestor chain for highlighted node
+      // Compute full highlighted lineage chain (ancestors + direct descendants)
       const focusHash = this.hoveredHash || this.selectedHash;
       const byHash = new Map(this.layoutNodes.map((n) => [n.sp.species_hash, n.sp]));
       const chain = new Set();
       let cur = focusHash;
       let guard = 0;
-      while (cur && byHash.has(cur) && guard < 12) {
+      while (cur && byHash.has(cur) && guard < 20) {
         chain.add(cur);
         cur = byHash.get(cur).parent_species_hash;
         guard += 1;
       }
 
+      const maxDepth = Math.max(0, ...this.layoutNodes.map((n) => n.depth));
+      const rowStep = 132;
+
       ctx.save();
       ctx.translate(this.ox, this.oy);
       ctx.scale(this.scale, this.scale);
 
-      // Subtle vertical generation-depth column guides
-      const maxDepth = Math.max(0, ...this.layoutNodes.map((n) => n.depth));
-      ctx.strokeStyle = pal.chartGrid;
-      ctx.lineWidth = 1 / this.scale;
-      ctx.font = "10px system-ui";
-      ctx.fillStyle = pal.chartText;
+      // Horizontal Evolutionary Depth Stratum Bands (Top = Thủy tổ, Downward = Tầng tiến hóa sâu)
       for (let d = 0; d <= maxDepth; d++) {
-        const gx = 48 + d * 220;
+        const gy = 64 + d * rowStep;
         ctx.save();
-        ctx.setLineDash([4, 6]);
-        ctx.globalAlpha = 0.35;
+        if (d % 2 === 1) {
+          ctx.fillStyle = pal.chartGrid;
+          ctx.globalAlpha = 0.14;
+          ctx.fillRect(-4000, gy - rowStep / 2, 16000, rowStep);
+        }
+        ctx.strokeStyle = pal.chartGrid;
+        ctx.lineWidth = 1 / this.scale;
+        ctx.setLineDash([5, 7]);
+        ctx.globalAlpha = 0.4;
         ctx.beginPath();
-        ctx.moveTo(gx, -400);
-        ctx.lineTo(gx, 4000);
+        ctx.moveTo(-4000, gy);
+        ctx.lineTo(12000, gy);
         ctx.stroke();
         ctx.restore();
-        ctx.globalAlpha = 0.65;
-        ctx.fillText(d === 0 ? "Gốc phả hệ" : `Nhánh cấp ${d}`, gx - 24, 14);
       }
-      ctx.globalAlpha = 1.0;
 
-      // Draw Cladogram Branches + inline mutation diff badges
+      // Draw Vertical S-Curve Drop Branches + Inline Mutation Diff Chips
       for (const e of this.layoutEdges) {
         const role = e.sp.guild || e.sp.diet_role || "herbivore";
         const col = global.GodEyeApi.ROLE_COLOR[role] || "#38bdf8";
         const inChain = chain.has(e.sp.species_hash);
-        const midX = e.px + (e.cx - e.px) * 0.52;
+        const midY = e.py + (e.cy - e.py) * 0.52;
         ctx.save();
         ctx.strokeStyle = col;
-        ctx.lineWidth = inChain ? 3.2 : (e.alive ? 2.1 : 1.2);
-        ctx.globalAlpha = inChain ? 1.0 : (e.alive ? 0.78 : 0.30);
+        ctx.lineWidth = inChain ? 3.5 : (e.alive ? 2.3 : 1.3);
+        ctx.globalAlpha = inChain ? 1.0 : (e.alive ? 0.82 : 0.30);
         if (!e.alive) ctx.setLineDash([5, 4]);
         ctx.beginPath();
         ctx.moveTo(e.px, e.py);
-        ctx.bezierCurveTo(midX, e.py, midX, e.cy, e.cx, e.cy);
+        ctx.bezierCurveTo(e.px, midY, e.cx, midY, e.cx, e.cy);
         ctx.stroke();
+
+        // Downward directional arrow tip at child entry
+        ctx.setLineDash([]);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(e.cx, e.cy);
+        ctx.lineTo(e.cx - 4, e.cy - 7);
+        ctx.lineTo(e.cx + 4, e.cy - 7);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
 
-        // Inline +trait mutation pill along branch
+        // Inline +trait mutation pill centered on the vertical drop curve
         const newTr = e.sp.new_traits || [];
-        if (newTr.length && this.scale >= 0.52) {
-          const badgeTxt = `+${traitNameVi(newTr[0]).replace(/^[^\w\u00C0-\u1EF9]+/, "").slice(0, 14)}${newTr.length > 1 ? ` +${newTr.length - 1}` : ""}`;
-          const bx = e.px + (e.cx - e.px) * 0.54;
-          const by = e.cy - 6;
+        if (newTr.length && this.scale >= 0.45) {
+          const cleanVi = traitNameVi(newTr[0]).replace(/^[^\w\u00C0-\u1EF9]+/, "").slice(0, 15);
+          const badgeTxt = `+${cleanVi}${newTr.length > 1 ? ` +${newTr.length - 1}` : ""}`;
+          const bx = e.px + (e.cx - e.px) * 0.56;
+          const by = e.py + (e.cy - e.py) * 0.52;
           ctx.save();
-          ctx.font = "9px system-ui";
-          const tw = ctx.measureText(badgeTxt).width + 8;
+          ctx.font = "600 9.5px system-ui";
+          const tw = ctx.measureText(badgeTxt).width + 10;
           ctx.fillStyle = pal.chartBg;
-          ctx.globalAlpha = 0.9;
-          ctx.fillRect(bx - tw / 2, by - 9, tw, 12);
+          ctx.globalAlpha = 0.94;
+          ctx.fillRect(bx - tw / 2, by - 7, tw, 14);
           ctx.strokeStyle = col;
-          ctx.lineWidth = 0.9;
-          ctx.strokeRect(bx - tw / 2, by - 9, tw, 12);
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx - tw / 2, by - 7, tw, 14);
           ctx.fillStyle = col;
-          ctx.fillText(badgeTxt, bx - tw / 2 + 4, by);
+          ctx.fillText(badgeTxt, bx - tw / 2 + 5, by + 3);
           ctx.restore();
         }
       }
 
-      // Draw Clade Nodes + crisp non-overlapping labels
+      // Draw Clade Nodes with miniature morphology cue & centered 2-line captions below
       for (const n of this.layoutNodes) {
         const sp = n.sp;
         const pop = Number(sp.population || 0);
@@ -519,47 +556,94 @@
         const role = sp.guild || sp.diet_role || "herbivore";
         const col = global.GodEyeApi.ROLE_COLOR[role] || (sp.morphology?.glow_color || "#34d399");
         const isFocus = sp.species_hash === this.selectedHash || sp.species_hash === this.hoveredHash;
+        const inChain = chain.has(sp.species_hash);
 
-        // Outer halo for living clades or selected clade
         if (alive || isFocus) {
           ctx.beginPath();
-          ctx.arc(n.x, n.y, n.r + (isFocus ? 7 : 4.5), 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, n.r + (isFocus ? 8 : 5), 0, Math.PI * 2);
           ctx.fillStyle = col;
-          ctx.globalAlpha = isFocus ? 0.34 : 0.16;
+          ctx.globalAlpha = isFocus ? 0.36 : 0.17;
           ctx.fill();
           ctx.globalAlpha = 1.0;
         }
 
-        // Core node
+        // Toxic spines ring around node if venomous
+        if (sp.dna?.toxic_hash) {
+          ctx.save();
+          ctx.strokeStyle = "#f43f5e";
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = alive ? 0.85 : 0.35;
+          for (let s = 0; s < 6; s++) {
+            const ang = (Math.PI * 2 * s) / 6;
+            ctx.beginPath();
+            ctx.moveTo(n.x + Math.cos(ang) * n.r, n.y + Math.sin(ang) * n.r);
+            ctx.lineTo(n.x + Math.cos(ang) * (n.r + 4.5), n.y + Math.sin(ang) * (n.r + 4.5));
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Node body
         ctx.beginPath();
         ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
         ctx.fillStyle = alive ? col : pal.chartBg;
-        ctx.globalAlpha = alive ? 0.95 : 0.72;
+        ctx.globalAlpha = alive ? 0.94 : 0.72;
         ctx.fill();
-        ctx.lineWidth = isFocus ? 2.6 : 1.6;
+        ctx.lineWidth = isFocus ? 3.0 : (inChain ? 2.4 : 1.7);
         ctx.strokeStyle = isFocus ? "#ffffff" : col;
         ctx.stroke();
         ctx.globalAlpha = 1.0;
 
-        // Population number inside large living circles
-        if (alive && n.r >= 10) {
-          ctx.fillStyle = "#06111c";
-          ctx.font = "bold 9px system-ui";
+        // Population number inside circle
+        if (alive) {
+          ctx.fillStyle = "#04111c";
+          ctx.font = "bold 10px system-ui";
           const pStr = String(pop);
-          ctx.fillText(pStr, n.x - ctx.measureText(pStr).width / 2, n.y + 3);
+          ctx.fillText(pStr, n.x - ctx.measureText(pStr).width / 2, n.y + 3.5);
+        } else {
+          ctx.fillStyle = col;
+          ctx.font = "bold 9px system-ui";
+          ctx.fillText("✕", n.x - 3.5, n.y + 3);
         }
 
-        // Clade label
-        const lbl = alive
-          ? `${sp.name} (${pop} • IQ ${sp.iq ?? 0})`
-          : `${sp.name} [Tuyệt chủng • Đỉnh ${sp.peak_population || 0}]`;
-        ctx.fillStyle = alive ? pal.chartText : pal.chartText;
-        ctx.globalAlpha = alive || isFocus ? 0.98 : 0.48;
-        ctx.font = alive || isFocus ? "600 11px system-ui" : "10px system-ui";
-        ctx.fillText(lbl, n.x + n.r + 7, n.y + 4);
+        // Crisp 2-line centered caption below node
+        const shortName = String(sp.name || sp.species_hash).slice(0, 20);
+        const subLine = alive
+          ? `IQ ${sp.iq ?? 0} • Gen ${sp.max_gen ?? 0} • ${Object.keys(sp.traits || {}).length}T`
+          : `Đỉnh ${sp.peak_population || 0} • Tick ${sp.first_tick || 0}`;
+        ctx.textAlign = "center";
+        ctx.fillStyle = pal.chartText;
+        ctx.globalAlpha = alive || isFocus ? 0.98 : 0.46;
+        ctx.font = alive || isFocus ? "700 10.5px system-ui" : "10px system-ui";
+        ctx.fillText(shortName, n.x, n.y + n.r + 14);
+        ctx.font = "9.5px system-ui";
+        ctx.globalAlpha = alive || isFocus ? 0.75 : 0.36;
+        ctx.fillText(subLine, n.x, n.y + n.r + 26);
+        ctx.textAlign = "left";
         ctx.globalAlpha = 1.0;
       }
 
+      ctx.restore();
+
+      // Sticky Left-Edge Depth Ruler Overlay (always readable regardless of horizontal pan!)
+      ctx.save();
+      ctx.fillStyle = pal.chartBg;
+      ctx.globalAlpha = 0.84;
+      ctx.fillRect(0, 0, 74, h);
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = pal.chartGrid;
+      ctx.beginPath();
+      ctx.moveTo(74, 0);
+      ctx.lineTo(74, h);
+      ctx.stroke();
+      ctx.font = "700 10px system-ui";
+      for (let d = 0; d <= maxDepth; d++) {
+        const sy = this.oy + (64 + d * rowStep) * this.scale;
+        if (sy < 12 || sy > h - 8) continue;
+        ctx.fillStyle = d === 0 ? "#38bdf8" : pal.chartText;
+        ctx.globalAlpha = 0.85;
+        ctx.fillText(d === 0 ? "Tầng 0 (Gốc)" : `↓ Tầng ${d}`, 6, sy + 3);
+      }
       ctx.restore();
     }
 
@@ -577,10 +661,11 @@
             <div>
               <strong>${escHtml(sp.name)}</strong>
               <span class="op-chip">${escHtml(sp.evo_tag || "BASE")}</span>
+              <span class="op-chip">Tầng sâu ${sp.tree_depth ?? 0}</span>
               <span class="pill-ok" style="margin-left:4px;${alive ? "" : "background:rgba(244,63,94,0.16);color:#fb7185"}">${alive ? `🟢 Đang sống (${sp.population} cá thể)` : `🦴 Tuyệt chủng (Đỉnh ${sp.peak_population || 0})`}</span>
             </div>
             <div class="muted" style="font-size:11px;margin-top:2px">
-              Bậc: <b>${escHtml(roleVi)}</b> • 🧠 IQ: <b>${sp.iq ?? 0}</b> • Thế hệ TB/Max: <b>${sp.avg_gen ?? 0} / ${sp.max_gen ?? 0}</b> • Thị giác: <b>${dna.vision ?? 0}</b> • AP: <b>${dna.max_ap ?? 1}</b> • Hiệu suất: <b>${dna.efficiency_pct ?? 50}%</b> • Điểm ưu tú: <b>${sp.fitness_score ?? 0}</b>
+              Bậc: <b>${escHtml(roleVi)}</b> • 🧠 IQ: <b>${sp.iq ?? 0}</b> • Thế hệ Max: <b>${sp.max_gen ?? 0}</b> • Thị giác: <b>${dna.vision ?? 0}</b> • AP: <b>${dna.max_ap ?? 1}</b> • Hiệu suất: <b>${dna.efficiency_pct ?? 50}%</b> • Điểm ưu tú: <b>${sp.fitness_score ?? 0}</b>
             </div>
             <div class="dossier-metrics">
               ${newTr ? `<span class="muted" style="font-size:11px">Đột biến tách nhánh:</span> ${newTr}` : ""}
@@ -645,7 +730,7 @@
             <div>
               <strong>${escHtml(sp.name)}</strong> <span class="op-chip">${escHtml(sp.evo_tag || "BASE")}</span>
               <div class="muted">${escHtml(roleVi)} • Sống: <b>${sp.population}</b> (Đỉnh ${sp.peak_population}) • 🧠 IQ <b>${sp.iq ?? 0}</b></div>
-              <div class="muted">Thế hệ Max ${sp.max_gen ?? 0} • Điểm <b>${sp.fitness_score ?? 0}</b> • Tick ${sp.first_tick} → ${sp.last_seen_tick}</div>
+              <div class="muted">Tầng sâu ${sp.tree_depth ?? 0} • Gen ${sp.max_gen ?? 0} • Điểm <b>${sp.fitness_score ?? 0}</b></div>
             </div>
           </div>
           ${trPreview ? `<div class="chip-row">${trPreview}${trKeys.length > 3 ? `<span class="op-chip">+${trKeys.length - 3}</span>` : ""}</div>` : ""}
@@ -659,6 +744,12 @@
           ev.stopPropagation();
           this.selectedHash = sp.species_hash;
           this._renderDossier(sp);
+          const n = this.layoutNodes.find((x) => x.sp.species_hash === sp.species_hash);
+          if (n && this.treeCanvas) {
+            const rect = this.treeCanvas.getBoundingClientRect();
+            this.ox = rect.width / 2 - n.x * this.scale;
+            this.oy = rect.height / 2 - n.y * this.scale;
+          }
           this._renderTreeCanvas();
         };
         card.querySelector(".btn-distill").onclick = async (ev) => {

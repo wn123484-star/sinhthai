@@ -165,9 +165,9 @@
       const grid = document.getElementById("traits-atlas-grid");
       const badge = document.getElementById("traits-atlas-badge");
       if (!grid) return;
-      const catalog = d.trait_catalog || global.GodEyeApi.getTraitsCatalogCached() || { total: 54, families: [], traits: [] };
+      const catalog = d.trait_catalog || global.GodEyeApi.getTraitsCatalogCached() || { total: 64, families: [], traits: [] };
       const counts = d.emergent_traits || {};
-      const total = Number(d.traits_catalog_total || catalog.total || 54);
+      const total = Number(d.traits_catalog_total || catalog.total || 64);
       const emerged = Object.keys(counts).length;
       if (badge) badge.textContent = `${emerged} / ${total} thuộc tính đang biểu hiện`;
 
@@ -229,33 +229,39 @@
         hist
       );
 
-      // Bar-style DNA Complexity summary on chart-dna
+      // Rich 8-bar Evolutionary & Cognitive Complexity summary on chart-dna # [ALIFE-V6-UI]
       const dnaC = document.getElementById("chart-dna");
       if (dnaC) {
         const rect = dnaC.getBoundingClientRect();
         dnaC.width = Math.max(280, rect.width || 380);
-        dnaC.height = Math.max(180, rect.height || 220);
+        dnaC.height = Math.max(220, rect.height || 235);
         const ctx = dnaC.getContext("2d");
         const pal = global.GodEyeTheme.palette();
         ctx.fillStyle = pal.chartBg;
         ctx.fillRect(0, 0, dnaC.width, dnaC.height);
         const cx = d.dna_complexity || {};
+        const emergedN = Object.keys(d.emergent_traits || {}).length;
+        const totT = Number(d.traits_catalog_total || 64);
         const bars = [
           { lbl: `Thị giác TB (${cx.avg_vision ?? 0}/3)`, pct: ((cx.avg_vision || 0) / 3) * 100, col: "#38bdf8" },
           { lbl: `Max AP TB (${cx.avg_max_ap ?? 1}/5)`, pct: ((cx.avg_max_ap || 0) / 5) * 100, col: "#34d399" },
           { lbl: `Hiệu suất TB (${cx.avg_efficiency_pct ?? 0}%)`, pct: cx.avg_efficiency_pct || 0, col: "#a855f7" },
+          { lbl: `Trí tuệ IQ TB (${cx.avg_iq ?? 0}/100 • Max ${cx.max_iq ?? 0})`, pct: cx.avg_iq || 0, col: "#22d3ee" },
+          { lbl: `Tư duy điều kiện IF_* (${cx.conditional_brain_pct ?? 0}%)`, pct: cx.conditional_brain_pct || 0, col: "#10b981" },
+          { lbl: `Độ phủ Thuộc tính (${emergedN}/${totT})`, pct: (emergedN * 100) / Math.max(1, totT), col: "#ec4899" },
           { lbl: `Có gen DIG (${cx.dig_gene_pct ?? 0}%)`, pct: cx.dig_gene_pct || 0, col: "#f59e0b" },
           { lbl: `Có độc Toxic (${cx.toxic_pct ?? 0}%)`, pct: cx.toxic_pct || 0, col: "#f43f5e" },
         ];
+        const stepY = Math.floor((dnaC.height - 14) / bars.length);
         bars.forEach((b, idx) => {
-          const y = 20 + idx * 34;
+          const y = 14 + idx * stepY;
           ctx.fillStyle = pal.chartText;
-          ctx.font = "11px system-ui";
+          ctx.font = "10.5px system-ui";
           ctx.fillText(b.lbl, 12, y);
           ctx.fillStyle = pal.chartGrid;
-          ctx.fillRect(12, y + 6, dnaC.width - 24, 10);
+          ctx.fillRect(12, y + 4, dnaC.width - 24, 7);
           ctx.fillStyle = b.col;
-          ctx.fillRect(12, y + 6, ((dnaC.width - 24) * Math.min(100, b.pct)) / 100, 10);
+          ctx.fillRect(12, y + 4, ((dnaC.width - 24) * Math.min(100, b.pct)) / 100, 7);
         });
       }
 

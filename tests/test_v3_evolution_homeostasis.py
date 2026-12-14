@@ -315,8 +315,8 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
 
     def test_v50_54_traits_exact_live_counts_and_phylogeny_api(self) -> None:
         from entities.traits_catalog import TRAIT_SPECS, TRAIT_FAMILIES_VI
-        self.assertGreaterEqual(len(TRAIT_SPECS), 54)
-        self.assertEqual(len(TRAIT_FAMILIES_VI), 7)
+        self.assertGreaterEqual(len(TRAIT_SPECS), 64)
+        self.assertEqual(len(TRAIT_FAMILIES_VI), 8)
 
         settings = load_settings(
             "settings.json",
@@ -335,8 +335,8 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
         cat = client.get("/api/traits-catalog")
         self.assertEqual(cat.status_code, 200)
         cat_data = cat.json()
-        self.assertGreaterEqual(cat_data["total"], 54)
-        self.assertEqual(len(cat_data["families"]), 7)
+        self.assertGreaterEqual(cat_data["total"], 64)
+        self.assertEqual(len(cat_data["families"]), 8)
 
         uni = client.get("/api/universe?limit=4500").json()
         m = uni["metrics"]
@@ -362,6 +362,68 @@ class V3EvolutionHomeostasisTests(unittest.TestCase):
 
         app.state.queries.close()
         eng.close()
+
+    def test_v60_persistent_controls_64_traits_deep_phylogeny_and_nocache(self) -> None:
+        settings = load_settings(
+            "settings.json",
+            storage_mode_override="memory_lab",
+            workspace_override=self.tmp / "ws8",
+            backup_override=self.tmp / "bk8",
+        )
+        eng = SimulationEngine(settings, seed=2026)
+        _attach_phase2_plugins(eng)
+        eng.run_ticks(120)
+        self.assertEqual(eng.run_energy_audit().delta, 0)
+
+        # Enqueue 20x speed + custom live tuning + pause -> verify persistence across reload AND engine restart!
+        enqueue_god_command(settings.db_path, "SET_SPEED", {"speed": 20})
+        enqueue_god_command(settings.db_path, "UPDATE_LIVE_SETTINGS", {"tick_rate_ms": 40, "mutation_rate_pct": 7, "food_spawn_per_biome": 6})
+        enqueue_god_command(settings.db_path, "PAUSE", {})
+        eng.step()
+        eng.close()
+
+        # Re-open a brand-new Engine instance with recover=True -> must restore 20x, 7% mutation, 6 food, and paused!
+        eng2 = SimulationEngine(settings, seed=2026, recover=True)
+        _attach_phase2_plugins(eng2)
+        self.assertEqual(eng2.speed_multiplier, 20)
+        self.assertTrue(eng2.paused)
+        self.assertEqual(eng2.live_tick_rate_ms, 40)
+        self.assertEqual(eng2.live_mutation_rate_pct, 7)
+        self.assertEqual(eng2.spawner.food_spawn_override, 6)
+
+        app = create_godeye_app(settings.db_path, backup_dir=settings.backup_dir)
+        client = TestClient(app)
+
+        # Verify Cache-Control: no-store header on / and /static/app.js
+        r_idx = client.get("/")
+        self.assertEqual(r_idx.status_code, 200)
+        self.assertIn("no-store", r_idx.headers.get("cache-control", "").lower())
+        r_js = client.get("/static/app.js")
+        self.assertEqual(r_js.status_code, 200)
+        self.assertIn("no-store", r_js.headers.get("cache-control", "").lower())
+
+        # Verify /api/controls, /api/health, and /api/universe expose v6.0.0-alife + persisted 20x!
+        c_res = client.get("/api/controls").json()
+        self.assertEqual(c_res["version"], "6.0.0-alife")
+        self.assertEqual(c_res["controls"]["speed_multiplier"], 20)
+        self.assertTrue(c_res["controls"]["is_paused"])
+
+        h_res = client.get("/api/health").json()
+        self.assertEqual(h_res["version"], "6.0.0-alife")
+        self.assertEqual(h_res["controls"]["speed_multiplier"], 20)
+
+        u_res = client.get("/api/universe?limit=4500").json()
+        self.assertEqual(u_res["version"], "6.0.0-alife")
+        self.assertEqual(u_res["controls"]["speed_multiplier"], 20)
+
+        # Verify deep phylogeny API includes tree_depth & max_tree_depth >= 1
+        tree = client.get("/api/lineage/tree").json()
+        self.assertIn("max_tree_depth", tree)
+        self.assertGreaterEqual(tree["max_tree_depth"], 1)
+        self.assertTrue(all("tree_depth" in sp for sp in tree["species"]))
+
+        app.state.queries.close()
+        eng2.close()
 
 
 if __name__ == "__main__":

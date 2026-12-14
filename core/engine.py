@@ -13,6 +13,7 @@ from typing import Any, Callable
 from core.config import Settings
 from core.energy_ledger import EnergyAuditResult, EnergyLedger
 from core.os_guardian import GuardianStatus, OSGuardian
+from core.runtime_controls import RuntimeControls, load_persisted_controls, save_persisted_controls
 from core.state_db import EntityRecord, FolderRecord, StateDB, WorldMemoryCache, generate_cell_filename
 from core.telemetry import TelemetryCollector
 from core.validator import CORE_EXTENSIONS, compute_sha256, fast_dumps, sign_payload, verify_payload_bytes
@@ -79,6 +80,7 @@ class SimulationEngine:
         self.extinction_logged: bool = False
         self.live_tick_rate_ms: int | None = None
         self.live_mutation_rate_pct: int | None = None
+        self.runtime_controls = RuntimeControls()
         self.governor: Any = None
         self._queue_seq: int = 0
         self._executor = ThreadPoolExecutor(max_workers=12, thread_name_prefix="warden-io")
@@ -95,6 +97,43 @@ class SimulationEngine:
             self._recover_from_db()
         else:
             self.initialize_universe()
+        self._load_runtime_controls()
+
+    def _load_runtime_controls(self) -> None:
+        """Restore persisted Pause, Speed (1x/5x/20x), Tuning & Climate across restarts/reloads. # [ALIFE-V6-CTRL]"""
+        row = self.db.conn.execute("SELECT meta_value FROM simulation_meta WHERE meta_key = 'runtime_controls'").fetchone()
+        meta_raw = str(row["meta_value"]) if row else ""
+        ctrl = load_persisted_controls(self.settings.backup_dir, meta_raw)
+        self.runtime_controls = ctrl
+        self.paused = ctrl.is_paused
+        self.speed_multiplier = ctrl.speed_multiplier
+        if ctrl.tick_rate_ms is not None:
+            self.live_tick_rate_ms = ctrl.tick_rate_ms
+        if ctrl.mutation_rate_pct is not None:
+            self.live_mutation_rate_pct = ctrl.mutation_rate_pct
+        if ctrl.food_spawn_per_biome is not None:
+            self.spawner.food_spawn_override = ctrl.food_spawn_per_biome
+        if ctrl.climate_override and ctrl.climate_until_tick > self.tick:
+            self.climate.set_forced_season(ctrl.climate_override, self.tick, ctrl.climate_until_tick - self.tick)
+        if ctrl.forced_ice_age:
+            self.guardian.forced_ice_age = True
+            self.guardian.evaluate_population(len(self.cache.entities))
+        self._persist_runtime_controls(flush_now=True)
+
+    def _persist_runtime_controls(self, *, flush_now: bool = False) -> None:
+        """Atomically persist runtime controls to Backup JSON & SQLite WAL meta. # [ALIFE-V6-CTRL]"""
+        c = self.runtime_controls
+        c.is_paused = bool(self.paused)
+        c.speed_multiplier = max(1, min(50, int(self.speed_multiplier)))
+        c.tick_rate_ms = self.live_tick_rate_ms
+        c.mutation_rate_pct = self.live_mutation_rate_pct
+        c.food_spawn_per_biome = self.spawner.food_spawn_override
+        c.forced_ice_age = bool(self.guardian.forced_ice_age)
+        c.updated_tick = int(self.tick)
+        raw = save_persisted_controls(self.settings.backup_dir, c)
+        self.cache.pending_meta["runtime_controls"] = raw
+        if flush_now:
+            self.db.flush_cache(self.cache)
 
     def _has_existing_state(self) -> bool:
         row = self.db.conn.execute("SELECT COUNT(*) AS cnt FROM folders").fetchone()
@@ -244,6 +283,7 @@ class SimulationEngine:
                 in_myco=ent.folder_id in myco_fids,
                 in_vent=ent.folder_id in warm_fids,
                 kin_here=kin_counts.get((ent.folder_id, ent.species_hash), 1),
+                folder_files=f_cur.file_count if f_cur is not None else 50,
             )
             clim_mult = 1 if (climate.bmr_multiplier > 1 and cold_shield) else climate.bmr_multiplier
             eff_bmr = max(1, raw_bmr * clim_mult * v_mult * ice_mult)
@@ -358,7 +398,7 @@ class SimulationEngine:
         elif intent.op in ("MOVE_UP", "MOVE_DOWN", "MOVE_SIDE", "FOLLOW_PHEROMONE", "RANDOM_WALK", "SEEK_FOOD", "HUNT_PREY", "FLEE_PREDATOR"):
             self._resolve_move(intent, src, io_ops)
         elif intent.op == "DIG":
-            self._resolve_dig(src)
+            self._resolve_dig(src, io_ops)
         elif intent.op == "EMIT_PHEROMONE":
             self._resolve_emit_pheromone(src, dead_ids, io_ops)
         elif intent.op == "SHARE_KIN":
@@ -466,18 +506,19 @@ class SimulationEngine:
         digest_list = list(dna.get("digest", [".food"]))
         from entities.traits_catalog import compute_max_energy_cap
         eff_pct = int(dna.get("efficiency_pct", 55))
-        flex = int(traits.get("enzyme_flex", 0))
+        flex = int(traits.get("enzyme_flex", 0)) + int(traits.get("trophic_plasticity", 0))
+        vis_bonus = 6 if (int(dna.get("vision", 0)) >= 2 and int(traits.get("optic_fovea", 0)) >= 1) else 0
+        apex_bonus = int(traits.get("apex_metabolism", 0)) * 5 if int(dna.get("max_ap", 1)) >= 4 else 0
         if ".cell" in digest_list and len(digest_list) > 1:
-            # Open-ended freedom: enzyme_flex unlocks true omnivore lineages while preserving specialist edge
-            eff_pct = min(85, eff_pct - 10 + flex * 10) if flex >= 2 else max(20, (eff_pct * (42 + flex * 18)) // 100)
+            eff_pct = min(88, eff_pct - 10 + flex * 10 + apex_bonus) if flex >= 2 else max(20, (eff_pct * (42 + flex * 18)) // 100)
         elif ".food" in digest_list and len(digest_list) > 1:
-            eff_pct = min(88, (eff_pct * (62 + flex * 12)) // 100)
+            eff_pct = min(90, (eff_pct * (64 + flex * 12)) // 100 + vis_bonus)
         elif prey.ext == "cell":
-            eff_pct = min(98, eff_pct + 12 + int(traits.get("ferocity", 0)) * 5 + int(traits.get("bloodlust", 0)) * 4 + int(traits.get("jaw_crush", 0)) * 3)
+            eff_pct = min(98, eff_pct + 12 + int(traits.get("ferocity", 0)) * 5 + int(traits.get("bloodlust", 0)) * 4 + int(traits.get("jaw_crush", 0)) * 3 + apex_bonus)
         elif prey.ext == "food":
-            eff_pct = min(95, eff_pct + 12)
+            eff_pct = min(96, eff_pct + 12 + vis_bonus)
         elif prey.ext == "dung" or prey.is_inert:
-            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 6 + int(traits.get("mineral_digest", 0)) * 5)
+            eff_pct = min(96, eff_pct + int(traits.get("chemosynthesis", 0)) * 6 + int(traits.get("mineral_digest", 0)) * 5 + vis_bonus)
 
         max_e = compute_max_energy_cap(phys.max_cell_energy, traits)
         source_e = prey.trapped_energy if prey.is_inert else prey.energy
@@ -508,6 +549,8 @@ class SimulationEngine:
         overflow = gained_raw - actual_gained
         transfer_loss = source_e - gained_raw - fertilizer_e
         predator.energy = new_e
+        if actual_gained > 0:
+            predator.last_rich_folder_id = predator.folder_id
         predator.disk_dirty = True
         self.cache.mark_entity_dirty(predator.entity_id)
         self.ledger.record_digest_loss(transfer_loss)
@@ -772,21 +815,61 @@ class SimulationEngine:
             )
         )
 
-    def _resolve_dig(self, src: EntityRecord) -> None:
+    def _excavate_subterranean_mineral(self, src: EntityRecord, cur: FolderRecord, io_ops: list[IOOperation]) -> bool:
+        """Crack buried inert rock OR tap surplus .vent/.myco into edible .food_MINR 1-to-1 (delta == 0). # [ALIFE-V6-DIG]"""
+        if cur.file_count >= self.settings.folder_capacity - 10:
+            return False
+        for eid in list(self.cache.folder_entities.get(cur.folder_id, ())):
+            rock = self.cache.entities.get(eid)
+            if rock is None or rock.is_dead:
+                continue
+            if rock.is_inert and rock.trapped_energy > 0:
+                trapped = int(rock.trapped_energy)
+                rock.is_dead = 1
+                self.cache.remove_entity(rock.entity_id)
+                io_ops.append(IOOperation(kind="DELETE", folder=rock.rel_path, filename=rock.filename))
+                food_rec, raw = make_matter_record(
+                    self.cache, cur, ext="food", energy=trapped, tick=self.tick,
+                    physics=self.settings.physics, rng=self.rng, source_id=src.entity_id,
+                    subtype="MINR", pos_x=rock.pos_x, pos_y=rock.pos_y,
+                )
+                self.cache.upsert_entity(food_rec)
+                io_ops.append(IOOperation(kind="WRITE", folder=cur.rel_path, filename=food_rec.filename, data=raw, enforce_capacity=False))
+                self.cache.push_fx({"type": "DIG_MINERAL", "tick": self.tick, "folder_id": cur.folder_id, "src_id": src.entity_id})
+                return True
+            if rock.ext in ("vent", "myco") and rock.energy >= 145:
+                pkt = 55
+                rock.energy -= pkt
+                rock.updated_tick = self.tick
+                self.cache.mark_entity_dirty(rock.entity_id)
+                food_rec, raw = make_matter_record(
+                    self.cache, cur, ext="food", energy=pkt, tick=self.tick,
+                    physics=self.settings.physics, rng=self.rng, source_id=src.entity_id,
+                    subtype="MINR", pos_x=rock.pos_x, pos_y=rock.pos_y,
+                )
+                self.cache.upsert_entity(food_rec)
+                io_ops.append(IOOperation(kind="WRITE", folder=cur.rel_path, filename=food_rec.filename, data=raw, enforce_capacity=False))
+                self.cache.push_fx({"type": "DIG_MINERAL", "tick": self.tick, "folder_id": cur.folder_id, "src_id": src.entity_id})
+                return True
+        return False
+
+    def _resolve_dig(self, src: EntityRecord, io_ops: list[IOOperation]) -> None:
         cur = self.cache.folders.get(src.folder_id)
-        if cur is None or len(self.cache.folders) >= 96:
+        if cur is None:
             return
         if cur.level >= self.settings.max_depth:
-            self.cache.push_fx({
-                "type": "DIG_L5_WALL",
-                "tick": self.tick,
-                "folder_id": cur.folder_id,
-                "src_id": src.entity_id,
-                "level": cur.level,
-            })
+            if not self._excavate_subterranean_mineral(src, cur, io_ops):
+                self.cache.push_fx({
+                    "type": "DIG_L5_WALL",
+                    "tick": self.tick,
+                    "folder_id": cur.folder_id,
+                    "src_id": src.entity_id,
+                    "level": cur.level,
+                })
             return
         max_children = 4 if int((src.get_dna().get("traits") or {}).get("tunnel_engineer", 0)) >= 1 else 3
-        if len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
+        if len(self.cache.folders) >= 96 or len(self.biomes.get_children(self.cache, cur.folder_id)) >= max_children:
+            self._excavate_subterranean_mineral(src, cur, io_ops)
             return
         try:
             new_f = self.biomes.create_folder(
@@ -815,7 +898,6 @@ class SimulationEngine:
                 fast_dumps({"folder_id": new_f.folder_id, "parent_id": cur.folder_id, "dug_by": src.species_hash}).decode("utf-8"),
             )
         except WardenDenied:
-            # L5 wall or path limit hit: creature still paid AP fatigue with 0 new folder
             return
 
     def _resolve_emit_pheromone(self, src: EntityRecord, dead_ids: set[str], io_ops: list[IOOperation]) -> None:
@@ -835,6 +917,14 @@ class SimulationEngine:
         if len(self.cache.entities) < self.settings.max_files:
             try:
                 self.warden.check_folder_entry(folder.rel_path, folder.file_count, self.tick)
+                has_pred = any(
+                    eid in self.cache.entities and self.cache.entities[eid].ext == "cell"
+                    and not self.cache.entities[eid].is_dead
+                    and self.cache.entities[eid].diet_role == "predator"
+                    and self.cache.entities[eid].species_hash != src.species_hash
+                    for eid in self.cache.folder_entities.get(folder.folder_id, ())
+                )
+                pher_sub = "WARN" if has_pred else "FOOD"
                 pher_rec, raw = make_matter_record(
                     self.cache,
                     folder,
@@ -844,6 +934,7 @@ class SimulationEngine:
                     physics=self.settings.physics,
                     rng=self.rng,
                     source_id=src.entity_id,
+                    subtype=pher_sub,
                     pos_x=src.pos_x,
                     pos_y=src.pos_y,
                 )
@@ -1257,25 +1348,66 @@ class SimulationEngine:
     def _cmd_update_live_settings(self, payload: dict[str, Any]) -> None:
         if "tick_rate_ms" in payload:
             self.live_tick_rate_ms = max(0, min(2000, int(payload["tick_rate_ms"])))
+            self.runtime_controls.user_locked_speed = True
         if "mutation_rate_pct" in payload:
             self.live_mutation_rate_pct = max(1, min(30, int(payload["mutation_rate_pct"])))
+            self.runtime_controls.user_locked_mutation = True
         if "food_spawn_per_biome" in payload:
             self.spawner.food_spawn_override = max(0, min(20, int(payload["food_spawn_per_biome"])))
+            self.runtime_controls.user_locked_food = True
         if payload.get("climate_override"):
-            self.climate.set_forced_season(str(payload["climate_override"]), self.tick, int(payload.get("duration", 200)))
-        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật tham số sống từ bảng điều khiển")
+            dur = int(payload.get("duration", 200))
+            season_s = str(payload["climate_override"]).upper()
+            if season_s == "AUTO":
+                self.climate.forced_season = None
+                self.runtime_controls.climate_override = ""
+                self.runtime_controls.climate_until_tick = 0
+            else:
+                self.climate.set_forced_season(season_s, self.tick, dur)
+                self.runtime_controls.climate_override = season_s
+                self.runtime_controls.climate_until_tick = self.tick + dur
+        self._persist_runtime_controls(flush_now=self.paused)
+        self.cache.log_event(self.tick, "SETTINGS", "INFO", "Cập nhật và lưu bền vững tham số sống")
+
+    def _cmd_set_speed(self, payload: dict[str, Any]) -> None:
+        spd = max(1, min(50, int(payload.get("speed", 1))))
+        self.speed_multiplier = spd
+        self.runtime_controls.user_locked_speed = True
+        self._persist_runtime_controls(flush_now=self.paused)
+
+    def _cmd_set_pause(self, paused_flag: bool) -> None:
+        self.paused = paused_flag
+        self._persist_runtime_controls(flush_now=True)
+
+    def _cmd_set_climate(self, payload: dict[str, Any]) -> None:
+        season = str(payload.get("season", "WINTER")).upper()
+        dur = int(payload.get("duration", 200))
+        if season == "AUTO":
+            self.climate.forced_season = None
+            self.runtime_controls.climate_override = ""
+            self.runtime_controls.climate_until_tick = 0
+        else:
+            self.climate.set_forced_season(season, self.tick, dur)
+            self.runtime_controls.climate_override = season
+            self.runtime_controls.climate_until_tick = self.tick + dur
+        self._persist_runtime_controls(flush_now=self.paused)
+
+    def _cmd_set_ice_age(self, payload: dict[str, Any]) -> None:
+        self.guardian.forced_ice_age = bool(payload.get("active", True))
+        self.guardian.evaluate_population(len(self.cache.entities))
+        self._persist_runtime_controls(flush_now=self.paused)
 
     def _process_god_commands(self) -> bool:
         cmds = self.db.fetch_pending_god_commands()
         if not cmds:
             return False
         dispatch: dict[str, Callable[[dict[str, Any]], None]] = {
-            "PAUSE": lambda _p: setattr(self, "paused", True),
-            "RESUME": lambda _p: setattr(self, "paused", False),
-            "SET_SPEED": lambda p: setattr(self, "speed_multiplier", max(1, min(50, int(p.get("speed", 1))))),
+            "PAUSE": lambda _p: self._cmd_set_pause(True),
+            "RESUME": lambda _p: self._cmd_set_pause(False),
+            "SET_SPEED": self._cmd_set_speed,
             "RAIN_FOOD": lambda p: self.spawner.god_rain_food(self.cache, self.tick, count=int(p.get("count", 25)), energy_each=int(p.get("energy", 120))),
-            "SET_CLIMATE": lambda p: self.climate.set_forced_season(str(p.get("season", "WINTER")), self.tick, int(p.get("duration", 200))),
-            "TRIGGER_ICE_AGE": lambda p: (setattr(self.guardian, "forced_ice_age", bool(p.get("active", True))), self.guardian.evaluate_population(len(self.cache.entities))),
+            "SET_CLIMATE": self._cmd_set_climate,
+            "TRIGGER_ICE_AGE": self._cmd_set_ice_age,
             "COLLAPSE_FOLDER": self._cmd_collapse_folder,
             "RESCUE_STRANDED": self._cmd_rescue_stranded,
             "SNAPSHOT_NOW": self._cmd_snapshot_now,

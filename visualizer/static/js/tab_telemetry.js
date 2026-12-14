@@ -11,19 +11,37 @@
     }
 
     _bindQualityControls() {
+      const prefs = global.GodEyeApi.loadUiPrefs();
       const sel = document.getElementById("sel-gfx-quality");
       const trails = document.getElementById("chk-fx-trails");
       const dig = document.getElementById("chk-fx-dig");
       const glow = document.getElementById("chk-fx-glow");
       if (sel && this.canvasCtrl) {
+        if (prefs.gfxQuality) {
+          sel.value = prefs.gfxQuality;
+          this.canvasCtrl.gfxQuality = prefs.gfxQuality;
+          this.canvasCtrl._emitLod();
+        }
         sel.onchange = () => {
           this.canvasCtrl.gfxQuality = sel.value;
+          global.GodEyeApi.saveUiPref("gfxQuality", sel.value);
           this.canvasCtrl._emitLod();
         };
       }
-      if (trails && this.canvasCtrl) trails.onchange = () => { this.canvasCtrl.fxFlags.trails = trails.checked; };
-      if (dig && this.canvasCtrl) dig.onchange = () => { this.canvasCtrl.fxFlags.dig = dig.checked; };
-      if (glow && this.canvasCtrl) glow.onchange = () => { this.canvasCtrl.fxFlags.glow = glow.checked; };
+      const bindFx = (el, key, prop) => {
+        if (!el || !this.canvasCtrl) return;
+        if (typeof prefs[key] === "boolean") {
+          el.checked = prefs[key];
+          this.canvasCtrl.fxFlags[prop] = prefs[key];
+        }
+        el.onchange = () => {
+          this.canvasCtrl.fxFlags[prop] = el.checked;
+          global.GodEyeApi.saveUiPref(key, el.checked);
+        };
+      };
+      bindFx(trails, "fxTrails", "trails");
+      bindFx(dig, "fxDig", "dig");
+      bindFx(glow, "fxGlow", "glow");
     }
 
     pushBrowserFrame(dtMs, entCount) {

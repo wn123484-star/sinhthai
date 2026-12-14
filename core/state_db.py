@@ -194,6 +194,8 @@ class EntityRecord:
     struct_dirty: bool = field(default=True, repr=False, compare=False)
     diet_role: str = field(default="", repr=False, compare=False)
     last_diet_tag: str = field(default="", repr=False, compare=False)
+    parent_species_hash: str = field(default="", repr=False, compare=False)
+    last_rich_folder_id: str = field(default="", repr=False, compare=False)
 
     def get_dna(self) -> dict[str, Any]:
         if self.dna_cache is None and self.dna_json:
@@ -232,6 +234,7 @@ class WorldMemoryCache:
         self.virx_ids: set[str] = set()
         self.inert_ids: set[str] = set()
         self.species: dict[str, dict[str, Any]] = {}
+        self.species_parent_links: dict[str, str] = {}
         self.dirty_folders: set[str] = set()
         self.deleted_folders: set[str] = set()
         self.dirty_entities: set[str] = set()

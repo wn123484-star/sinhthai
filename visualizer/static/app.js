@@ -1,17 +1,52 @@
-// GodEye Studio v2.0 Orchestrator (Lazy-Render 5 Tabs + Real-time WS + 60 FPS Loop) [ALIFE-V2-T025]
+// GodEye Studio v6.0 Orchestrator (Persistent Controls + Cache-Safe Version Sync + 60 FPS Loop) [ALIFE-V6-UI]
 (function (global) {
   "use strict";
 
   let activeTab = "universe";
   let isPaused = false;
+  let activeSpeed = 1;
   let canvasCtrl = null;
   let tabLineage = null;
   let tabAnalytics = null;
   let tabTelemetry = null;
   let tabAdmin = null;
   let lastSlowRefresh = 0;
+  let lastControlsSig = "";
+
+  function applyControlsState(ctrl, versionStr) {
+    if (versionStr) {
+      const verEl = document.getElementById("brand-ver");
+      const shortV = `v${String(versionStr).split("-")[0].split(".").slice(0, 2).join(".")}`;
+      if (verEl && verEl.textContent !== shortV) verEl.textContent = shortV;
+    }
+    if (!ctrl || typeof ctrl !== "object") return;
+    const sig = JSON.stringify(ctrl);
+    if (sig === lastControlsSig) return;
+    lastControlsSig = sig;
+
+    isPaused = Boolean(ctrl.is_paused);
+    activeSpeed = Number(ctrl.speed_multiplier || 1);
+
+    const pauseBtn = document.getElementById("btn-pause-resume");
+    if (pauseBtn) {
+      pauseBtn.textContent = isPaused ? "▶️ Tiếp tục" : "⏸️ Tạm dừng";
+      pauseBtn.classList.toggle("warn", isPaused);
+      pauseBtn.classList.toggle("primary", !isPaused);
+    }
+
+    document.querySelectorAll(".btn-spd").forEach((b) => {
+      const spd = Number(b.getAttribute("data-speed") || 1);
+      b.classList.toggle("active", spd === activeSpeed);
+    });
+
+    if (tabAdmin && typeof tabAdmin.syncServerControls === "function") {
+      tabAdmin.syncServerControls(ctrl);
+    }
+  }
 
   function updateHeaderTelemetry(frame) {
+    applyControlsState(frame.controls, frame.version);
+
     const m = frame.metrics || {};
     const tickEl = document.getElementById("kpi-tick");
     const seasonEl = document.getElementById("kpi-season");
@@ -20,8 +55,8 @@
     const filesEl = document.getElementById("kpi-files");
     const eEl = document.getElementById("kpi-energy");
     const eBadge = document.getElementById("kpi-energy-badge");
-
     const hudCells = document.getElementById("hud-cells");
+
     if (tickEl) tickEl.textContent = Number(m.tick ?? 0).toLocaleString("vi-VN");
     if (seasonEl) seasonEl.textContent = global.GodEyeApi.SEASON_VI[m.season] || m.season || "🌱 Mùa Xuân";
     const liveCells = Number(m.cells ?? 0);
@@ -44,18 +79,16 @@
       govSub.textContent = `Đạt: ${g.passed_self_tests ?? 0} • Hồi sinh: ${g.elites_revived_total ?? 0}`;
     }
 
-    // Alerts stack
     const alertBar = document.getElementById("alert-bar");
     if (alertBar) {
       alertBar.innerHTML = (frame.alerts || []).map((a) => `<div class="alert-pill">${a.message}</div>`).join("");
     }
 
-    // Extinction Banner
     const extBox = document.getElementById("extinction-banner");
     const extDesc = document.getElementById("extinction-desc");
     if (extBox) {
       const extInfo = frame.extinction_alert;
-      if (extInfo || (Number(m.cells ?? 0) === 0 && Number(m.tick ?? 0) > 0)) {
+      if (extInfo || (liveCells === 0 && Number(m.tick ?? 0) > 0)) {
         extBox.classList.remove("hidden");
         if (extDesc) {
           extDesc.textContent = `Dân số = 0 tại Tick ${extInfo?.tick ?? m.tick}. Còn ${extInfo?.foods_left ?? m.food_count ?? 0} thức ăn.`;
@@ -66,17 +99,22 @@
     }
   }
 
+  function switchTab(tabName) {
+    activeTab = tabName || "universe";
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === activeTab));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${activeTab}`));
+    global.GodEyeApi.saveUiPref("activeTab", activeTab);
+    refreshActiveTabData(true);
+  }
+
   function setupNavigation() {
-    const tabs = document.querySelectorAll(".nav-tab");
-    const panels = document.querySelectorAll(".tab-panel");
-    tabs.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        activeTab = btn.getAttribute("data-tab") || "universe";
-        tabs.forEach((b) => b.classList.toggle("active", b === btn));
-        panels.forEach((p) => p.classList.toggle("active", p.id === `tab-${activeTab}`));
-        refreshActiveTabData(true);
-      });
+    const prefs = global.GodEyeApi.loadUiPrefs();
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab") || "universe"));
     });
+    if (prefs.activeTab && document.getElementById(`tab-${prefs.activeTab}`)) {
+      switchTab(prefs.activeTab);
+    }
   }
 
   function refreshActiveTabData(force) {
@@ -90,14 +128,19 @@
   }
 
   function setupTopControls() {
+    const prefs = global.GodEyeApi.loadUiPrefs();
     const pauseBtn = document.getElementById("btn-pause-resume");
     if (pauseBtn) {
       pauseBtn.onclick = async () => {
         try {
-          await global.GodEyeApi.sendCommand(isPaused ? "RESUME" : "PAUSE", {});
-          isPaused = !isPaused;
+          const nextPaused = !isPaused;
+          await global.GodEyeApi.sendCommand(nextPaused ? "PAUSE" : "RESUME", {});
+          isPaused = nextPaused;
           pauseBtn.textContent = isPaused ? "▶️ Tiếp tục" : "⏸️ Tạm dừng";
-          global.GodEyeApi.showToast(isPaused ? "Đã tạm dừng mô phỏng" : "Đã tiếp tục mô phỏng");
+          pauseBtn.classList.toggle("warn", isPaused);
+          pauseBtn.classList.toggle("primary", !isPaused);
+          lastControlsSig = "";
+          global.GodEyeApi.showToast(isPaused ? "Đã tạm dừng mô phỏng (lưu bền vững)" : "Đã tiếp tục mô phỏng (lưu bền vững)");
         } catch (err) {
           global.GodEyeApi.showToast(err.message, true);
         }
@@ -109,8 +152,10 @@
         const spd = Number(btn.getAttribute("data-speed") || 1);
         try {
           await global.GodEyeApi.sendCommand("SET_SPEED", { speed: spd });
+          activeSpeed = spd;
           document.querySelectorAll(".btn-spd").forEach((b) => b.classList.toggle("active", b === btn));
-          global.GodEyeApi.showToast(`Đã đổi tốc độ thành ${spd}x`);
+          lastControlsSig = "";
+          global.GodEyeApi.showToast(`Đã khóa tốc độ ${spd}x (giữ nguyên khi tải lại trang & chạy ngầm)`);
         } catch (err) {
           global.GodEyeApi.showToast(err.message, true);
         }
@@ -141,10 +186,18 @@
       };
     }
 
-    // Canvas HUD controls
+    // Persistent Canvas HUD toggles
     const bindChk = (id, prop) => {
       const el = document.getElementById(id);
-      if (el && canvasCtrl) el.onchange = () => { canvasCtrl[prop] = el.checked; };
+      if (!el || !canvasCtrl) return;
+      if (typeof prefs[id] === "boolean") {
+        el.checked = prefs[id];
+        canvasCtrl[prop] = prefs[id];
+      }
+      el.onchange = () => {
+        canvasCtrl[prop] = el.checked;
+        global.GodEyeApi.saveUiPref(id, el.checked);
+      };
     };
     bindChk("chk-heatmap", "showHeatmap");
     bindChk("chk-tunnels", "showTunnels");
@@ -155,8 +208,15 @@
     document.getElementById("btn-zoom-reset")?.addEventListener("click", () => canvasCtrl.resetView());
 
     const drawer = document.getElementById("inspector-drawer");
-    document.getElementById("btn-toggle-inspector")?.addEventListener("click", () => drawer?.classList.toggle("collapsed"));
-    document.getElementById("btn-close-inspector")?.addEventListener("click", () => drawer?.classList.add("collapsed"));
+    if (drawer && prefs.inspectorCollapsed === true) drawer.classList.add("collapsed");
+    document.getElementById("btn-toggle-inspector")?.addEventListener("click", () => {
+      const collapsed = drawer?.classList.toggle("collapsed");
+      global.GodEyeApi.saveUiPref("inspectorCollapsed", Boolean(collapsed));
+    });
+    document.getElementById("btn-close-inspector")?.addEventListener("click", () => {
+      drawer?.classList.add("collapsed");
+      global.GodEyeApi.saveUiPref("inspectorCollapsed", true);
+    });
   }
 
   function connectWebSocket() {
@@ -201,11 +261,14 @@
     tabTelemetry = new global.TabTelemetry(canvasCtrl);
     tabAdmin = new global.TabAdmin(tabLineage);
 
-    setupNavigation();
     setupTopControls();
+    setupNavigation();
 
-    // Preload 54-trait Vietnamese scientific catalog & initial REST hydrate (4500 entities)
+    // Preload 64-trait Vietnamese scientific catalog, persisted server controls & universe state
     global.GodEyeApi.loadTraitsCatalog();
+    global.GodEyeApi.getControls()
+      .then((res) => applyControlsState(res.controls, res.version))
+      .catch(() => {});
     global.GodEyeApi.getUniverse(4500)
       .then((frame) => {
         canvasCtrl.setData(frame);
@@ -214,10 +277,9 @@
       .catch(() => { /* wait for WS */ });
     connectWebSocket();
 
-    // Re-render current tab when Light/Night changes
     window.addEventListener("alife:theme-changed", () => refreshActiveTabData(true));
 
-    // Lazy-Render 60 FPS animation loop (only draws Universe Canvas when Tab 1 active!)
+    // Lazy-Render 60 FPS animation loop
     let prevTs = performance.now();
     let fpsCounter = 0;
     let fpsTimer = prevTs;

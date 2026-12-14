@@ -59,10 +59,12 @@
         ["btn-adm-mutant", "INJECT_MUTANT_BRANCH", { role: "auto", count: 3 }, "Đã thả nhánh tiến hóa ngẫu nhiên mới + cơ chất!"],
         ["btn-adm-revive", "REVIVE_BEST_ELITE", { role: "any", count: 4 }, "Đã hồi sinh giống ưu tú điểm cao nhất!"],
         ["btn-adm-rescue", "RESCUE_STRANDED", {}, "Đã giải cứu cá thể kẹt, thu hồi thức ăn thiu & đồng bộ DB!"],
-        ["btn-adm-winter", "SET_CLIMATE", { season: "WINTER", duration: 200 }, "Đã ép Mùa Đông (200 ticks)!"],
-        ["btn-adm-spring", "SET_CLIMATE", { season: "SPRING", duration: 200 }, "Đã ép Mùa Xuân (200 ticks)!"],
-        ["btn-adm-drought", "SET_CLIMATE", { season: "DROUGHT", duration: 180 }, "Đã ép Hạn Hán (180 ticks)!"],
-        ["btn-adm-ice", "TRIGGER_ICE_AGE", { active: true }, "Đã bật Kỷ Băng Hà thử nghiệm (BMR x10)!"],
+        ["btn-adm-winter", "SET_CLIMATE", { season: "WINTER", duration: 200 }, "Đã ép Mùa Đông (200 ticks, lưu bền vững)!"],
+        ["btn-adm-spring", "SET_CLIMATE", { season: "SPRING", duration: 200 }, "Đã ép Mùa Xuân (200 ticks, lưu bền vững)!"],
+        ["btn-adm-drought", "SET_CLIMATE", { season: "DROUGHT", duration: 180 }, "Đã ép Hạn Hán (180 ticks, lưu bền vững)!"],
+        ["btn-adm-climate-auto", "SET_CLIMATE", { season: "AUTO" }, "Đã trả Khí hậu về chu kỳ Tự động!"],
+        ["btn-adm-ice", "TRIGGER_ICE_AGE", { active: true }, "Đã bật Kỷ Băng Hà thử nghiệm (BMR x10, lưu bền vững)!"],
+        ["btn-adm-ice-off", "TRIGGER_ICE_AGE", { active: false }, "Đã tắt Kỷ Băng Hà ép buộc!"],
         ["btn-adm-collapse", "COLLAPSE_FOLDER", {}, "Đã kích hoạt đánh sập 1 hang + Buffer 1.000!"],
       ];
       for (const [id, cmd, payload, msg] of cmdMap) {
@@ -163,8 +165,38 @@
       }
     }
 
+    syncServerControls(ctrl) {
+      if (!ctrl || typeof ctrl !== "object") return;
+      const setIfIdle = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && val !== null && val !== undefined && document.activeElement !== el) {
+          el.value = String(val);
+        }
+      };
+      setIfIdle("inp-tune-delay", ctrl.tick_rate_ms);
+      setIfIdle("inp-tune-mut", ctrl.mutation_rate_pct);
+      setIfIdle("inp-tune-food", ctrl.food_spawn_per_biome);
+
+      const stEl = document.getElementById("admin-controls-status");
+      if (stEl) {
+        const runStr = ctrl.is_paused ? "⏸️ Đang tạm dừng" : "▶️ Đang chạy nền";
+        const spdStr = `⚡ Tốc độ ${ctrl.speed_multiplier || 1}x`;
+        const delayStr = ctrl.tick_rate_ms != null ? `${ctrl.tick_rate_ms}ms` : "Mặc định";
+        const mutStr = ctrl.mutation_rate_pct != null ? `${ctrl.mutation_rate_pct}%` : "Tự động";
+        const foodStr = ctrl.food_spawn_per_biome != null ? `${ctrl.food_spawn_per_biome}/hang` : "Tự động";
+        const climStr = ctrl.climate_override ? `Ép ${ctrl.climate_override}` : "Tự động";
+        const iceStr = ctrl.forced_ice_age ? " • 🧊 Kỷ Băng Hà BẬT" : "";
+        stEl.textContent = `🔒 Trạng thái lưu máy chủ: ${runStr} • ${spdStr} • Nhịp ${delayStr} • Đột biến ${mutStr} • Thức ăn ${foodStr} • Khí hậu ${climStr}${iceStr}`;
+      }
+    }
+
     async refresh() {
-      await Promise.all([this.refreshSnapshots(), this.refreshEvents(), this._pollLab5000()]);
+      await Promise.all([
+        this.refreshSnapshots(),
+        this.refreshEvents(),
+        this._pollLab5000(),
+        global.GodEyeApi.getControls().then((r) => this.syncServerControls(r.controls)).catch(() => {}),
+      ]);
     }
 
     async refreshSnapshots() {

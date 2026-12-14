@@ -26,6 +26,7 @@ TRAIT_FAMILIES_VI: dict[str, str] = {
     "climate": "🌍 Khí Hậu & Địa Hình",
     "cognition": "🧠 Giác Quan & Thần Kinh",
     "social": "🤝 Xã Hội & Sinh Sản",
+    "epigenetics": "🧬 Biểu Sinh & Đa Bào",
 }
 
 TRAIT_SPECS: tuple[TraitSpec, ...] = (
@@ -90,10 +91,22 @@ TRAIT_SPECS: tuple[TraitSpec, ...] = (
     TraitSpec("rapid_mitosis", 2, "social", TRAIT_FAMILIES_VI["social"], "Phân Bào Nhanh", "Thúc đẩy khả năng phục hồi quần thể ở mật độ thấp", ("NECT", "ALGA", "BIOF")),
     TraitSpec("seed_weaver", 2, "social", TRAIT_FAMILIES_VI["social"], "Dệt Bào Tử", "Dễ dàng kết bào tử .seed dự phòng khi khỏe mạnh", ("SPOR", "MYCO", "TUYET")),
     TraitSpec("pioneer_drive", 2, "social", TRAIT_FAMILIES_VI["social"], "Khát Vọng Tiên Phong", "Tăng sức sống khi khai phá hang mới & Vùng Đất Chết", ("HANG", "SAMAC", "INERT")),
+    # 8. Epigenetics, Multicellularity & Chemical Grammar (10) # [ALIFE-V6-TRAITS]
+    TraitSpec("epigenetic_memory", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Ký Ức Biểu Sinh", "Ghi nhớ hang giàu thức ăn gần nhất để quay lại khi đói", ("MYCO", "NECT", "ALGA", "BIOF")),
+    TraitSpec("colony_fusion", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Liên Kết Đa Bào", "Khi >=2 đồng loại cùng hang: cộng giáp phòng thủ & giảm BMR", ("RUNG", "BIEN", "HANG", "HERB")),
+    TraitSpec("signal_grammar", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Ngôn Ngữ Hóa Học", "Giải mã tín hiệu mùi .pher_FOOD và cảnh báo .pher_WARN", ("RUNG", "DAM", "NECT", "MYCO")),
+    TraitSpec("deep_excavator", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Khai Quật Khoáng Sâu", "Lệnh DIG đập vỡ rác trơ/khoáng sâu giải phóng thức ăn", ("HANG", "SAMAC", "CRYS", "MINR")),
+    TraitSpec("viral_phage_shield", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Lá Chắn Thực Khuẩn", "Trung hòa & tiêu hủy thực khuẩn thể .virx khi tiếp xúc", ("DAM", "SPOR", "TOXN", "MYCO")),
+    TraitSpec("optic_fovea", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Điểm Vàng Thị Giác", "Tăng độ sắc bén săn tìm & hấp thụ khi thị giác >= 2", ("BIEN", "RUNG", "CELL", "ALGA")),
+    TraitSpec("niche_pioneer", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Thích Nghi Vùng Đệm", "Giảm BMR khi mở rộng vào các hang thưa (<45 tệp)", ("SAMAC", "TUYET", "HANG")),
+    TraitSpec("trophic_plasticity", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Linh Hoạt Dinh Dưỡng", "Chuyển đổi mượt giữa thức ăn, xác hữu cơ & khoáng không hao hụt", ("DAM", "DUNG", "INERT", "BIOF")),
+    TraitSpec("symbiotic_pollen", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Phát Tán Thực Vật", "Mang bào tử thực vật giúp .flor lan nhanh sang hang lân cận", ("RUNG", "NECT", "HERB", "BIEN")),
+    TraitSpec("apex_metabolism", 2, "epigenetics", TRAIT_FAMILIES_VI["epigenetics"], "Trao Đổi Đỉnh Cao", "Giảm chi phí mệt mỏi AP ở bước hành động thứ 3–5", ("CELL", "PRED", "BIOF", "MINR")),
 )
 
 TRAIT_SPEC_MAP: dict[str, TraitSpec] = {s.key: s for s in TRAIT_SPECS}
-TRAIT_LIMITS_54: dict[str, int] = {s.key: s.max_level for s in TRAIT_SPECS}
+TRAIT_LIMITS_64: dict[str, int] = {s.key: s.max_level for s in TRAIT_SPECS}
+TRAIT_LIMITS_54: dict[str, int] = TRAIT_LIMITS_64
 
 
 def get_trait_catalog_public() -> list[dict[str, Any]]:
@@ -154,8 +167,9 @@ def compute_effective_bmr_adjustment(
     in_myco: bool,
     in_vent: bool,
     kin_here: int,
+    folder_files: int = 50,
 ) -> tuple[int, int]:
-    """Return (adjusted_raw_bmr, adjusted_clim_mult_override_or_0) using all metabolic/climate traits. # [ALIFE-V5-TRAITS]"""
+    """Return (adjusted_raw_bmr, adjusted_clim_mult_override_or_0) using all metabolic/climate/epigenetic traits. # [ALIFE-V6-TRAITS]"""
     discount = 0
     if int(traits.get("photosym", 0)) >= 1 and in_flora:
         discount += 1
@@ -179,10 +193,21 @@ def compute_effective_bmr_adjustment(
         discount += 1
     if int(traits.get("colony_sync", 0)) >= 1 and kin_here >= 3:
         discount += 1
+    if int(traits.get("colony_fusion", 0)) >= 1 and kin_here >= 2:
+        discount += 1
+    if int(traits.get("niche_pioneer", 0)) >= 1 and folder_files < 45:
+        discount += 1
     if int(traits.get("heat_resist", 0)) >= 1 and season == "DROUGHT":
         discount += 1
-    # Cap total metabolic discount to 2 so BMR never collapses trivially to 1 for mega-armored tanks
-    eff_raw = max(1, raw_bmr - min(2, discount))
+    # Micro-climate local pressure: extreme biomes tax unadapted generalists gently (+1 BMR -> allopatric speciation!)
+    micro_tax = 0
+    if biome == "TUYET" and int(traits.get("cold_resist", 0)) == 0 and int(traits.get("hibernation", 0)) == 0 and not in_vent:
+        micro_tax = 1
+    elif biome == "SAMAC" and int(traits.get("heat_resist", 0)) == 0 and int(traits.get("sand_scale", 0)) == 0 and int(traits.get("fat_reserve", 0)) == 0:
+        micro_tax = 1
+    elif level >= 4 and int(traits.get("pressure_adapt", 0)) == 0 and int(traits.get("burrow", 0)) == 0 and int(traits.get("deep_excavator", 0)) == 0:
+        micro_tax = 1
+    eff_raw = max(1, raw_bmr + micro_tax - min(2, discount))
     cold_shield = 1 if (season == "WINTER" and (int(traits.get("cold_resist", 0)) >= 1 or in_vent)) else 0
     return eff_raw, cold_shield
 

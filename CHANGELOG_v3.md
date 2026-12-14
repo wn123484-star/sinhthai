@@ -120,3 +120,20 @@
   - `audit_godeye.py --strict`: **PASS** (`avg_frame = 0,010 ms`, `state = 12,551 ms`, `lineage = 4,467 ms`, `36/36` hang phủ đầy, `0` lỗi lock SQLite trên 12 luồng đọc song song, `ΔE = 0`).
   - **Lab 5.000 Ticks (`reports/lab_5000_report.txt`)**: **0 lần tuyệt chủng**, dân số **TB `602,1` / Đỉnh `1.206` / Cuối `686`** (`408` cỏ • `167` thịt • `7` xác • `104` lọc), **49/54 thuộc tính** biểu hiện đồng thời, **IQ TB `51,8` / Max `84`**, **Shannon `H' = 3,894`**, **94 hang (L5)**, Tự Kiểm Thử **Đạt 22/24** (`100/100`), **`ΔE = 0`** trên `56.466.083` năng lượng.
   - **Lab Homeostasis 3.200 Ticks + Cú Sốc Kép (`--strict`)**: **PASS** (`100/100` điểm ở mọi mốc, **`54/54` thuộc tính đều đã bùng phát tự nhiên**, `dominant_share = 47,0%`, `shannon_h = 3,470`, `passed_self_tests = 15/16`, `ΔE = 0`).
+
+## 11. Bản Phát Hành `v6.0.0-alife` — Lưu Bền Vững Nút Điều Khiển, Phả Hệ Chiều Sâu Dọc & Sinh Quyển 64 Thuộc Tính Biểu Sinh
+- **Lưu Bền Vững 100% Mọi Nút Điều Khiển & Chống Cache Trình Duyệt (`core/runtime_controls.py`, `visualizer/server.py`, `app.js`, `tab_admin.js`)**:
+  - Lưu nguyên tử mọi thiết lập (`Tốc độ 1x/5x/20x`, `Tạm dừng/Tiếp tục`, `Nhịp tick`, `Tỷ lệ đột biến`, `Mật độ thức ăn`, `Khí hậu ép/Tự động`, `Kỷ Băng Hà`) vào đồng thời SQLite `simulation_meta["runtime_controls"]` và `Ecosystem_Backup/runtime_controls.json`; tự động nạp lại khi chạy ngầm hoặc khởi động lại container; `AutoTuner` tôn trọng các thông số đã được người dùng khóa.
+  - Tự động lưu các nút giao diện phía trình duyệt (`localStorage`) gồm tab đang mở, công tắc `Mùi _Pxx`/`Đường hầm`/`Nhãn hang`, mức đồ họa/hiệu ứng, chế độ cây phả hệ và giao diện Sáng/Tối.
+  - Gắn HTTP header `Cache-Control: no-store, no-cache, must-revalidate` trên `/` & `/static/*` cùng query `?v=6.0.0` và đồng bộ động badge phiên bản `#brand-ver` từ máy chủ — chấm dứt hoàn toàn hiện tượng hiển thị nhầm phiên bản cũ khi tải lại trang.
+- **Cây Phát Sinh Chủng Loại Chiều Sâu Dọc (`entities/speciation.py`, `entities/genetics.py`, `visualizer/queries.py`, `tab_lineage.js`)**:
+  - Ghi nhận trực tiếp `parent_species_hash` ngay lúc phân bào vào `EntityRecord` + `species_parent_links` và truy ngược tổ tiên tới `16` bước, nâng tỷ lệ liên kết tổ tiên lên **`98,1–99,2%`** và đạt chiều sâu thật **`27–35` tầng**.
+  - Đại tu giao diện sang **Cladogram Dọc Từ Trên Xuống (`Thủy tổ ↓ Tầng tiến hóa`)** có thước tầng bên trái, đường cong Bezier có mũi tên phân màu theo bậc dinh dưỡng, nhãn đột biến `+thuộc tính` ngay trên nhánh rơi, nút mở rộng chiều cao `560px ↔ 820px` và thanh Hồ Sơ Phân Loại chi tiết.
+- **Độ Phức Tạp Sinh Học & Đa Dạng Tự Duy Trì (`64` Thuộc Tính — `8` Họ Sinh Học)**:
+  - Bổ sung họ thứ 8 **`🧬 Biểu Sinh & Đa Bào` (+10 thuộc tính mới → `64` thuộc tính thực, tối đa `18` thuộc tính/cá thể)**: `epigenetic_memory` (ký ức hang giàu thức ăn), `colony_fusion` (liên kết đa bào cộng giáp/giảm BMR), `signal_grammar` (pheromone đa kênh `FOOD`/`WARN` + cổng `IF_PHER_FOOD`/`IF_PHER_WARN`), `deep_excavator` (khai quật khoáng sâu & mạch địa nhiệt `.vent`/`.myco` bằng `DIG`, `ΔE = 0`), `viral_phage_shield`, `optic_fovea`, `niche_pioneer`, `trophic_plasticity`, `symbiotic_pollen`, `apex_metabolism`.
+  - Vá lỗi đóng băng thám hiểm ở sinh vật có thị giác `>= 1` trong `instinct_parser.py` (tăng Thị giác TB từ `0,51` → **`1,92/3`**), kích hoạt Red Queen `.virx` theo quy luật Kill-the-Winner (`virx_spawn_interval = 30`, hoạt động `96,1%` thời gian), và thêm áp lực vi khí hậu cục bộ cho `TUYET`/`SAMAC`/`L4–L5`.
+- **Kết Quả Kiểm Định `v6.0.0-alife`**:
+  - `audit_alife_core.py --strict`: **PASS** (`48` tệp, `0` vi phạm).
+  - Unit tests v3–v6 (gồm `test_v60_persistent_controls_64_traits_deep_phylogeny_and_nocache`): **8/8 PASS** (tổng **35/35** toàn dự án).
+  - `audit_godeye.py --strict`: **PASS** (`avg_frame = 0,016 ms`, **`state = 0,056 ms`**, `lineage = 4,683 ms`, `36/36` hang, `0` lock, `ΔE = 0`).
+  - Đo thực tế 1.000–1.500 ticks: **chiều sâu phả hệ `27–35` tầng (`98,1–99,2%` liên kết)**, **Thị giác `1,92/3`**, **`DIG 13,0%`**, **`.virx` hoạt động `96,1%`**, **`43/64` thuộc tính bùng phát ở Tick 1.000**, **IQ Max `100/100`**, **Shannon `H' = 3,937`**, **`ΔE = 0`**.

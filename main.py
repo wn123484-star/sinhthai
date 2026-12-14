@@ -164,6 +164,8 @@ def run_universe(argv: list[str] | None = None) -> int:
                 break
             if engine.paused:
                 engine._process_god_commands()
+                if engine.cache.pending_meta:
+                    engine.db.flush_cache(engine.cache)
                 time.sleep(0.1)
                 continue
             status = engine.step()

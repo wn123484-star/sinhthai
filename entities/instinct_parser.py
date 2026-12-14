@@ -21,6 +21,8 @@ class FolderSense:
     pred_by_sp: dict[str, int] = field(default_factory=dict)
     flora_count: int = 0
     cell_count: int = 0
+    pher_food: int = 0
+    pher_warn: int = 0
     prey_by_sp: dict[str, tuple[int, str, str]] = field(default_factory=dict)  # sp -> (energy, eid, parent_m)
 
 
@@ -52,6 +54,11 @@ def _get_sense_map(engine: SimulationEngine) -> dict[str, FolderSense]:
                 fs.pred_by_sp[sh] = fs.pred_by_sp.get(sh, 0) + 1
         elif ent.ext in ("flor", "myco"):
             fs.flora_count += 1
+        elif ent.ext == "pher":
+            if ent.subtype == "WARN":
+                fs.pher_warn += 1
+            else:
+                fs.pher_food += 1
         else:
             key = f".{ent.ext}"
             raw_e = int(ent.energy) + int(ent.trapped_energy)
@@ -150,11 +157,13 @@ def _plan_eat(
 
 
 def _effective_vision(engine: SimulationEngine, ent: EntityRecord) -> int:
-    """Echolocation grants +1 sensory depth in deep caves (L2..L5). # [ALIFE-V5-TRAITS]"""
+    """Echolocation (+1 in L2..L5) & optic_fovea (+1 everywhere) boost sensory depth. # [ALIFE-V6-TRAITS]"""
     dna = ent.get_dna()
     vision = int(dna.get("vision", 0))
-    echo = int((dna.get("traits") or {}).get("echolocation", 0))
-    if echo >= 1:
+    traits = dna.get("traits") or {}
+    if int(traits.get("optic_fovea", 0)) >= 1:
+        vision = min(3, vision + 1)
+    if int(traits.get("echolocation", 0)) >= 1:
         cur = engine.cache.folders.get(ent.folder_id)
         if cur is not None and cur.level >= 2:
             vision = min(3, vision + 1)
@@ -217,13 +226,22 @@ def _plan_seek_food(engine: SimulationEngine, ent: EntityRecord, step: int, max_
     cur_score = _folder_food_score(smap, ent.folder_id, digest, ent)
     best_fid = ""
     best_val = cur_score
+    epi_mem = int((dna.get("traits") or {}).get("epigenetic_memory", 0)) >= 1 or int((dna.get("traits") or {}).get("memory_trace", 0)) >= 1
+    mem_fid = ent.last_rich_folder_id
     for f in visible:
         if f.folder_id == ent.folder_id:
             continue
         val = _folder_food_score(smap, f.folder_id, digest, ent) - (f.file_count // 4)
+        if epi_mem and mem_fid and f.folder_id == mem_fid and val > 0:
+            val += 85
         if val > best_val:
             best_val = val
             best_fid = f.folder_id
+    # Sighted exploration: never freeze in an empty cave if adjacent caves are also bare! # [ALIFE-V6-VISION]
+    if not best_fid and cur_score == 0:
+        others = [f for f in visible if f.folder_id != ent.folder_id]
+        if others:
+            best_fid = engine.rng.choice(others).folder_id
     return ActionIntent(
         op="SEEK_FOOD",
         src_id=ent.entity_id,
@@ -257,6 +275,10 @@ def _plan_hunt_prey(engine: SimulationEngine, ent: EntityRecord, step: int, max_
         if val > best_val:
             best_val = val
             best_fid = f.folder_id
+    if not best_fid and _folder_food_score(smap, ent.folder_id, prey_set, ent) == 0:
+        others = [f for f in visible if f.folder_id != ent.folder_id]
+        if others:
+            best_fid = engine.rng.choice(others).folder_id
     return ActionIntent(
         op="HUNT_PREY",
         src_id=ent.entity_id,
@@ -364,12 +386,24 @@ def _cond_crowded(eng: SimulationEngine, ent: EntityRecord) -> bool:
     return (fs.cell_count if fs is not None else 0) >= 20
 
 
+def _cond_pher_food(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    fs = _get_sense_map(eng).get(ent.folder_id)
+    return (fs.pher_food if fs is not None else 0) > 0
+
+
+def _cond_pher_warn(eng: SimulationEngine, ent: EntityRecord) -> bool:
+    fs = _get_sense_map(eng).get(ent.folder_id)
+    return (fs.pher_warn if fs is not None else 0) > 0
+
+
 CONDITION_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord], bool]] = {
     "IF_HUNGRY": _cond_hungry,
     "IF_READY": _cond_ready,
     "IF_DANGER": _cond_danger,
     "IF_NO_FOOD": _cond_no_food,
     "IF_CROWDED": _cond_crowded,
+    "IF_PHER_FOOD": _cond_pher_food,
+    "IF_PHER_WARN": _cond_pher_warn,
 }
 
 INSTINCT_DISPATCH: dict[str, Callable[[SimulationEngine, EntityRecord, int, int], ActionIntent]] = {

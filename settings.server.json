@@ -57,7 +57,7 @@
     "founder_energy": 340,
     "food_spawn_interval": 1,
     "food_spawn_per_biome": 5,
-    "virx_spawn_interval": 250,
+    "virx_spawn_interval": 30,
     "climate_cycle_ticks": 180,
     "auto_reseed_on_extinction": false,
     "dynamic_food_enabled": true,
